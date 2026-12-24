@@ -1,6 +1,8 @@
-import type {
-  CodeWindowRequest,
-  CodeWindowSnapshot,
+import {
+  emitCodeWindowResult,
+  type ButtonFeedback,
+  type CodeWindowRequest,
+  type CodeWindowSnapshot,
 } from '@/lib/cross-window-sync'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
@@ -101,7 +103,19 @@ export function createCodeWindowAuthority(
       if (state.session?.phase === 'saving') return
       useCodeWindowStore.getState().setEditMode(request.isEditMode)
       useAnnotationRetagStore.getState().validate()
-    } else if (request.kind === 'tag') await triggerButton(request.buttonId)
+    } else if (request.kind === 'tag') {
+      let feedback: ButtonFeedback | null = null
+      await triggerButton(request.buttonId, key => {
+        feedback = key
+      })
+      await emitCodeWindowResult({
+        authorityId,
+        clientId: request.clientId,
+        projectId: request.projectId,
+        requestId: request.id,
+        feedback,
+      })
+    }
     broadcast()
   }
   return { broadcast, handle }

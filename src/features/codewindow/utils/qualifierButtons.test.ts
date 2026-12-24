@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { emit } from '@tauri-apps/api/event'
 import { toast } from 'sonner'
 import { commands } from '@/lib/bindings'
 import type { Annotation, CodeButton, Project, Qualifier } from '@/lib/bindings'
@@ -274,6 +275,60 @@ describe('a qualifier button press', () => {
 })
 
 describe('the independent window', () => {
+  it('sends no-target and retag messages to the requesting client only', async () => {
+    const authority = createCodeWindowAuthority(() => {})
+    const state = authority.broadcast()
+    const base = {
+      sourceWindow: 'code-window' as const,
+      clientId: 'client',
+      authorityId: state.authorityId,
+      projectId: 'p',
+      sessionId: null,
+    }
+    await authority.handle({
+      ...base,
+      kind: 'ready',
+      id: 'ready',
+      revision: state.revision,
+    })
+    const tag = {
+      ...base,
+      kind: 'tag' as const,
+      id: 'click',
+      buttonId: wonButton.id,
+      revision: authority.broadcast().revision,
+    }
+    await authority.handle(tag)
+    await authority.handle(tag)
+    expect(emit).toHaveBeenCalledWith('cross:code-window-result', {
+      clientId: 'client',
+      authorityId: state.authorityId,
+      projectId: 'p',
+      requestId: 'click',
+      feedback: 'qualifiers.noTarget',
+    })
+    expect(
+      vi
+        .mocked(emit)
+        .mock.calls.filter(([name]) => name === 'cross:code-window-result')
+    ).toHaveLength(1)
+    retag.setState({ session: { id: 's' } as never })
+    await authority.handle({
+      ...tag,
+      id: 'shortcut',
+      sessionId: 's',
+      revision: authority.broadcast().revision,
+    })
+    expect(emit).toHaveBeenCalledWith(
+      'cross:code-window-result',
+      expect.objectContaining({
+        requestId: 'shortcut',
+        feedback: 'qualifiers.retagSession',
+      })
+    )
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
   it('qualifies through the main window and is sent the target qualifiers', async () => {
     const states: { targetQualifiers: Qualifier[] | null }[] = []
     const authority = createCodeWindowAuthority(state => states.push(state))

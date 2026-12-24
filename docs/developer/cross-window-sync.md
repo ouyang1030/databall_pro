@@ -14,6 +14,7 @@ stores. They talk through Tauri's global events, in `src/lib/cross-window-sync.t
 | `cross:layout-changed`          | Code Window → Main         | `{ projectDir }`                         | Notify button layout changed                                        |
 | `cross:embed-code-window`       | Code Window → Main         | `{ embed: boolean }`                     | Apply and persist placement                                         |
 | `cross:code-window-request`     | Code Window → Main         | `CodeWindowRequest`                      | Route tag/edit/save/cancel/connection actions                       |
+| `cross:code-window-result`      | Main → Code Window         | `CodeWindowResult`                       | Complete a button request and display any localized feedback        |
 | `cross:code-window-state`       | Main → Code Window         | `CodeWindowSnapshot`                     | Mirror session, mode and pending                                    |
 | `cross:project-changed`         | Main → Code Window         | `{ projectDir }`                         | Load the active project                                             |
 | `cross:project-cleared`         | Main → Code Window         | (none)                                   | Clear project state                                                 |
@@ -123,6 +124,12 @@ sequence, connected client instance ID, project ID/directory, session draft/erro
 window mirrors to light the same qualifier buttons — `targetTeam`, that annotation's team, for the team buttons — and `targetCodes`, its category, subcategory and label, by which it shows the same linked qualifier buttons and headers (see [Code Window](./code-window.md#linked-codes)).
 `useCodeWindowAuthority` mounts in MainWindow, including when the workspace is
 closed; `useCodeWindowMirror` mounts only in the standalone Code Window.
+
+Each accepted tag request receives a one-time `cross:code-window-result`.
+The mirror consumes a pending request ID only for the same authority, client
+instance and project. A null result clears the request silently. Qualifier
+and team feedback is translated at the origin. Replaying a state snapshot
+cannot repeat a toast. Disconnecting or switching projects clears pending IDs.
 
 The standalone window waits for snapshot/ready acknowledgement and sends all
 Tag clicks and shortcuts through the main window. Mismatched revisions or

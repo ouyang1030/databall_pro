@@ -20,11 +20,13 @@ import {
   isTeamButton,
   toggledTeam,
 } from '@/features/annotation/utils/annotationTeam'
-import { emitAnnotationChanged } from '@/lib/cross-window-sync'
+import {
+  emitAnnotationChanged,
+  type ButtonFeedback,
+} from '@/lib/cross-window-sync'
 import { codesOf, isButtonShown } from './linkedQualifiers'
 import { logger } from '@/lib/logger'
-import i18n from '@/i18n/config'
-import { toast } from 'sonner'
+import { showButtonFeedback } from './buttonFeedback'
 import type { Annotation } from '@/lib/bindings'
 
 /**
@@ -178,7 +180,8 @@ export function qualifierTarget(): Annotation | null {
  * pressed right after a code button reaches the annotation it starts.
  */
 export function triggerQualifierButton(
-  buttonId: string
+  buttonId: string,
+  feedback: (key: ButtonFeedback) => void = showButtonFeedback
 ): Promise<QualifierOutcome> {
   const project = useProjectStore.getState().currentProject
   const inProject = captureProjectGuard()
@@ -187,7 +190,7 @@ export function triggerQualifierButton(
   if (!project || !button || !isQualifierButton(button) || code.isEditMode)
     return Promise.resolve(null)
   if (useAnnotationRetagStore.getState().session) {
-    toast.info(i18n.t('qualifiers.retagSession'))
+    feedback('qualifiers.retagSession')
     return Promise.resolve(null)
   }
   const qualifier = buttonQualifier(button)
@@ -195,12 +198,11 @@ export function triggerQualifierButton(
   useCodeWindowBridgeStore.getState().startWrite()
   const outcome = recordingQueue
     .then(async (): Promise<QualifierOutcome> => {
-      if (
-        !inProject() ||
-        useAnnotationRetagStore.getState().session ||
-        useCodeWindowStore.getState().isEditMode
-      )
+      if (!inProject() || useCodeWindowStore.getState().isEditMode) return null
+      if (useAnnotationRetagStore.getState().session) {
+        feedback('qualifiers.retagSession')
         return null
+      }
       const target = qualifierTarget()
       // A linked button the target hides changes nothing, by shortcut too.
       const shown = isButtonShown(button, {
@@ -210,7 +212,7 @@ export function triggerQualifierButton(
       })
       if (!shown) return null
       if (!target) {
-        toast.info(i18n.t('qualifiers.noTarget'))
+        feedback('qualifiers.noTarget')
         return 'no-target'
       }
       const had = target.qualifiers.some(q => sameQualifier(q, qualifier))
@@ -223,13 +225,14 @@ export function triggerQualifierButton(
         )
       if (!inProject()) return null
       if (!updated) {
-        toast.error(i18n.t('qualifiers.saveFailed'))
+        feedback('qualifiers.saveFailed')
         return 'failed'
       }
       return had ? 'removed' : 'added'
     })
     .catch((error): QualifierOutcome => {
       logger.error('Qualifier button failed', { error })
+      if (inProject()) feedback('qualifiers.saveFailed')
       return 'failed'
     })
     .finally(() => {
@@ -247,7 +250,10 @@ export type TeamOutcome = 'set' | 'cleared' | 'no-target' | 'failed' | null
  * it when the target has that team already. Queued behind recording toggles
  * like qualifier buttons, so it reaches an annotation a code button starts.
  */
-export function triggerTeamButton(buttonId: string): Promise<TeamOutcome> {
+export function triggerTeamButton(
+  buttonId: string,
+  feedback: (key: ButtonFeedback) => void = showButtonFeedback
+): Promise<TeamOutcome> {
   const project = useProjectStore.getState().currentProject
   const inProject = captureProjectGuard()
   const code = useCodeWindowStore.getState()
@@ -255,19 +261,18 @@ export function triggerTeamButton(buttonId: string): Promise<TeamOutcome> {
   if (!project || !button || !isTeamButton(button) || code.isEditMode)
     return Promise.resolve(null)
   if (useAnnotationRetagStore.getState().session) {
-    toast.info(i18n.t('annotation.team.retagSession'))
+    feedback('annotation.team.retagSession')
     return Promise.resolve(null)
   }
   const team = buttonTeam(button)
   useCodeWindowBridgeStore.getState().startWrite()
   const outcome = recordingQueue
     .then(async (): Promise<TeamOutcome> => {
-      if (
-        !inProject() ||
-        useAnnotationRetagStore.getState().session ||
-        useCodeWindowStore.getState().isEditMode
-      )
+      if (!inProject() || useCodeWindowStore.getState().isEditMode) return null
+      if (useAnnotationRetagStore.getState().session) {
+        feedback('annotation.team.retagSession')
         return null
+      }
       const target = qualifierTarget()
       const shown = isButtonShown(button, {
         isEditMode: false,
@@ -276,7 +281,7 @@ export function triggerTeamButton(buttonId: string): Promise<TeamOutcome> {
       })
       if (!shown) return null
       if (!target) {
-        toast.info(i18n.t('annotation.team.noTarget'))
+        feedback('annotation.team.noTarget')
         return 'no-target'
       }
       const next = toggledTeam(target.team, team)
@@ -285,13 +290,14 @@ export function triggerTeamButton(buttonId: string): Promise<TeamOutcome> {
         .setTeam(project.projectDir, target.id, next)
       if (!inProject()) return null
       if (!updated) {
-        toast.error(i18n.t('annotation.team.saveFailed'))
+        feedback('annotation.team.saveFailed')
         return 'failed'
       }
       return next ? 'set' : 'cleared'
     })
     .catch((error): TeamOutcome => {
       logger.error('Team button failed', { error })
+      if (inProject()) feedback('annotation.team.saveFailed')
       return 'failed'
     })
     .finally(() => {
@@ -305,13 +311,15 @@ export function triggerTeamButton(buttonId: string): Promise<TeamOutcome> {
  *  requests: a qualifier button qualifies, a team button sets the team, any
  *  other button records. */
 export function triggerButton(
-  buttonId: string
+  buttonId: string,
+  feedback: (key: ButtonFeedback) => void = showButtonFeedback
 ): Promise<RecordingOutcome | QualifierOutcome | TeamOutcome> {
   const button = useCodeWindowStore
     .getState()
     .layout?.buttons.find(b => b.id === buttonId)
   if (button && isQualifierButton(button))
-    return triggerQualifierButton(buttonId)
-  if (button && isTeamButton(button)) return triggerTeamButton(buttonId)
+    return triggerQualifierButton(buttonId, feedback)
+  if (button && isTeamButton(button))
+    return triggerTeamButton(buttonId, feedback)
   return triggerCodeButton(buttonId)
 }

@@ -3,22 +3,33 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import {
   emitCodeWindowRequest,
   onCodeWindowSnapshot,
+  onCodeWindowResult,
   type CodeWindowAction,
 } from '@/lib/cross-window-sync'
 import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
+import { useAsyncListener } from '@/hooks/useAsyncListener'
+import { showButtonFeedback } from '../utils/buttonFeedback'
 import { logger } from '@/lib/logger'
 
 // A reopened native window must not inherit requests from its previous instance.
 const clientId = crypto.randomUUID()
+const pending = new Set<string>()
 
 export function requestCodeWindow(action: CodeWindowAction): Promise<void> {
   const bridge = useCodeWindowBridgeStore.getState()
   if (!bridge.ready && !['snapshot', 'ready', 'closed'].includes(action.kind))
     return Promise.resolve()
   const snapshot = bridge.snapshot
+  const id = crypto.randomUUID()
+  if (action.kind === 'tag') {
+    pending.add(id)
+    // Bound lost replies in the same way as the authority's replay history.
+    if (pending.size > 500)
+      pending.delete(pending.values().next().value as string)
+  }
   return emitCodeWindowRequest({
-    id: crypto.randomUUID(),
+    id,
     clientId,
     sourceWindow: 'code-window',
     authorityId: snapshot?.authorityId ?? null,
@@ -27,12 +38,30 @@ export function requestCodeWindow(action: CodeWindowAction): Promise<void> {
     projectId: useProjectStore.getState().currentProject?.id ?? null,
     ...action,
   }).catch(error => {
+    pending.clear()
     useCodeWindowBridgeStore.setState({ ready: false })
     logger.error('Code Window request unavailable', { error })
   })
 }
 
 export function useCodeWindowMirror(embedded: boolean) {
+  useAsyncListener(
+    onCodeWindowResult,
+    result => {
+      const { snapshot, ready } = useCodeWindowBridgeStore.getState()
+      if (
+        !ready ||
+        result.clientId !== clientId ||
+        result.authorityId !== snapshot?.authorityId ||
+        result.projectId !== snapshot.projectId ||
+        !pending.delete(result.requestId)
+      )
+        return
+      if (result.feedback) showButtonFeedback(result.feedback)
+    },
+    { enabled: !embedded, label: 'Code Window button results' }
+  )
+
   useEffect(() => {
     if (embedded) return
     useCodeWindowBridgeStore.getState().reset()
@@ -58,7 +87,14 @@ export function useCodeWindowMirror(embedded: boolean) {
           snapshot.projectDir !== (project?.projectDir ?? null)
         )
           return
-        if (useCodeWindowBridgeStore.getState().receive(snapshot, clientId)) {
+        const bridge = useCodeWindowBridgeStore.getState()
+        if (bridge.receive(snapshot, clientId)) {
+          if (
+            !snapshot.connected ||
+            snapshot.clientId !== clientId ||
+            snapshot.authorityId !== bridge.snapshot?.authorityId
+          )
+            pending.clear()
           lastSnapshotAt = Date.now()
           if (!snapshot.connected || snapshot.clientId !== clientId)
             requestCodeWindow({ kind: 'ready' })
@@ -68,6 +104,7 @@ export function useCodeWindowMirror(embedded: boolean) {
     register(
       getCurrentWindow().onCloseRequested(async () => {
         cancelled = true
+        pending.clear()
         await requestCodeWindow({ kind: 'closed' })
       })
     )
@@ -77,18 +114,22 @@ export function useCodeWindowMirror(embedded: boolean) {
         state.currentProject?.projectDir === previous.currentProject?.projectDir
       )
         return
+      pending.clear()
       useCodeWindowBridgeStore.getState().reset()
       requestCodeWindow({ kind: 'snapshot' })
     })
     requestCodeWindow({ kind: 'snapshot' })
     const retry = setInterval(() => {
       if (cancelled) return
-      if (Date.now() - lastSnapshotAt > 5000)
+      if (Date.now() - lastSnapshotAt > 5000) {
+        pending.clear()
         useCodeWindowBridgeStore.setState({ ready: false })
+      }
       requestCodeWindow({ kind: 'snapshot' })
     }, 2000)
     return () => {
       cancelled = true
+      pending.clear()
       cleanup.forEach(fn => fn())
       unsubscribe()
       clearInterval(retry)

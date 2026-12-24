@@ -281,6 +281,29 @@ export type CodeWindowAction =
   | { kind: 'edit'; isEditMode: boolean }
   | { kind: 'commit' | 'cancel' | 'snapshot' | 'ready' | 'closed' }
 
+export type ButtonFeedback =
+  `${'qualifiers' | 'annotation.team'}.${'noTarget' | 'retagSession' | 'saveFailed'}`
+
+export interface CodeWindowResult {
+  requestId: string
+  authorityId: string
+  clientId: string
+  projectId: string | null
+  feedback: ButtonFeedback | null
+}
+
+export function emitCodeWindowResult(result: CodeWindowResult): Promise<void> {
+  return emit('cross:code-window-result', result)
+}
+
+export function onCodeWindowResult(
+  handler: (result: CodeWindowResult) => void
+): Promise<UnlistenFn> {
+  return listen<CodeWindowResult>('cross:code-window-result', event =>
+    handler(event.payload)
+  )
+}
+
 export function emitCodeWindowSnapshot(
   payload: CodeWindowSnapshot
 ): Promise<void> {

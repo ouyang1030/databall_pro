@@ -4,8 +4,10 @@ import type { Annotation, CodeButton, Project } from '@/lib/bindings'
 import type { CodeWindowSnapshot } from '@/lib/cross-window-sync'
 import {
   emitCodeWindowRequest,
+  onCodeWindowResult,
   onCodeWindowSnapshot,
 } from '@/lib/cross-window-sync'
+import { toast } from 'sonner'
 import { commands } from '@/lib/bindings'
 import { CodeWindowPanel } from '../components/CodeWindowPanel'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -13,6 +15,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 
+vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }))
 const { closeHandlers } = vi.hoisted(() => ({
   closeHandlers: [] as (() => void | Promise<void>)[],
 }))
@@ -26,6 +29,7 @@ vi.mock('@tauri-apps/api/window', () => ({
   }),
 }))
 vi.mock('@/lib/cross-window-sync', () => ({
+  onCodeWindowResult: vi.fn().mockResolvedValue(vi.fn()),
   onCodeWindowSnapshot: vi.fn().mockResolvedValue(vi.fn()),
   emitCodeWindowRequest: vi.fn().mockResolvedValue(undefined),
   onPlaybackSync: vi.fn().mockResolvedValue(vi.fn()),
@@ -140,6 +144,45 @@ describe('standalone routing', () => {
     expect(commands.createAnnotation).not.toHaveBeenCalled()
     expect(commands.updateAnnotation).not.toHaveBeenCalled()
   })
+  it('consumes click and shortcut replies once, even out of order, and drops old clients and projects', async () => {
+    render(<CodeWindowPanel />)
+    await waitFor(() => expect(onCodeWindowSnapshot).toHaveBeenCalled())
+    const clientId = localClientId()
+    act(() => receive({ ...base, clientId, connected: true, sequence: 2 }))
+    const reply = vi.mocked(onCodeWindowResult).mock.calls[0]![0]
+    const latest = () => vi.mocked(emitCodeWindowRequest).mock.lastCall![0].id
+    fireEvent.click(screen.getByRole('button', { name: /Press/ }))
+    const first = {
+      requestId: latest(),
+      projectId: 'p',
+      authorityId: 'main',
+      clientId,
+      feedback: 'qualifiers.noTarget' as const,
+    }
+    fireEvent.keyDown(window, { key: 'k' })
+    const second = {
+      ...first,
+      requestId: latest(),
+      feedback: 'annotation.team.saveFailed' as const,
+    }
+    reply({ ...first, clientId: 'old' })
+    reply({ ...first, authorityId: 'old' })
+    reply({ ...first, projectId: 'old' })
+    expect(toast.info).not.toHaveBeenCalled()
+    reply(second)
+    reply(first)
+    reply(first)
+    reply(second)
+    expect(toast.info).toHaveBeenCalledOnce()
+    expect(toast.error).toHaveBeenCalledOnce()
+    fireEvent.keyDown(window, { key: 'k' })
+    const late = { ...first, requestId: latest() }
+    act(() => receive({ ...base, sequence: 3 }))
+    act(() => receive({ ...base, clientId, connected: true, sequence: 4 }))
+    reply(late)
+    expect(toast.info).toHaveBeenCalledOnce()
+  })
+
   it('sends the observed session identity, preserves ordered draft mirrors, and cancels via Esc', async () => {
     render(<CodeWindowPanel />)
     await waitFor(() =>

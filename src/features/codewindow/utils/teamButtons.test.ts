@@ -209,6 +209,17 @@ describe('a team button', () => {
     expect(commands.setAnnotationTeam).not.toHaveBeenCalled()
   })
 
+  it('routes a remote save failure without a local toast', async () => {
+    annotations.setState({ selectedAnnotationId: 'y' })
+    vi.mocked(commands.setAnnotationTeam).mockRejectedValueOnce(
+      new Error('disk full')
+    )
+    const report = vi.fn()
+    expect(await triggerButton(away.id, report)).toBe('failed')
+    expect(report).toHaveBeenCalledExactlyOnceWith('annotation.team.saveFailed')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
   it('reports a failed save without changing the target', async () => {
     annotations.setState({ selectedAnnotationId: 'y' })
     vi.mocked(commands.setAnnotationTeam).mockResolvedValueOnce({

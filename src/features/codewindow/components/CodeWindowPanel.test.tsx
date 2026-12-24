@@ -70,6 +70,7 @@ const {
 })
 
 vi.mock('@/lib/cross-window-sync', () => ({
+  onCodeWindowResult: vi.fn().mockResolvedValue(vi.fn()),
   onCodeWindowSnapshot: vi.fn().mockResolvedValue(vi.fn()),
   emitCodeWindowRequest: vi.fn().mockResolvedValue(undefined),
   onPlaybackSync: vi.fn().mockResolvedValue(vi.fn()),
