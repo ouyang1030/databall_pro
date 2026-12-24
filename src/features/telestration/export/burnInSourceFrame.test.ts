@@ -90,7 +90,7 @@ describe('BurnInSourceFrameController', () => {
   it('confirms an exact original frame and reuses repeated hold PTS', async () => {
     const video = new FakeVideo()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => `asset://${path}`,
@@ -112,7 +112,7 @@ describe('BurnInSourceFrameController', () => {
     const video = new FakeVideo()
     video.emitFrameOnlyDuringSeek = true
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -130,7 +130,7 @@ describe('BurnInSourceFrameController', () => {
     const video = new FakeVideo()
     video.decodedOffsetMs = 200
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -145,7 +145,7 @@ describe('BurnInSourceFrameController', () => {
   it('fetches the next picture before it is asked for', async () => {
     const video = new FakeVideo()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -164,7 +164,7 @@ describe('BurnInSourceFrameController', () => {
     const seeks: number[] = []
     video.addEventListener('seeked', () => seeks.push(video.currentTime))
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -180,7 +180,7 @@ describe('BurnInSourceFrameController', () => {
   it('asks again for a picture that could not be prepared', async () => {
     const video = new FakeVideo()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -200,7 +200,7 @@ describe('BurnInSourceFrameController', () => {
   it('names the picture, the same one through a freeze', async () => {
     const video = new FakeVideo()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -227,7 +227,7 @@ describe('BurnInSourceFrameController', () => {
       } as unknown as RenderingContext)
     const video = new FakeVideo()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -254,7 +254,7 @@ describe('BurnInSourceFrameController', () => {
     const video = new FakeVideo()
     video.decodedOffsetMs = 200
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -272,7 +272,7 @@ describe('BurnInSourceFrameController', () => {
     const abort = new AbortController()
     abort.abort()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       signal: abort.signal,
       createVideo: () => new FakeVideo() as unknown as HTMLVideoElement,
@@ -284,11 +284,65 @@ describe('BurnInSourceFrameController', () => {
     controller.dispose()
   })
 
+  it('asks for the file once, and only when a picture is needed', async () => {
+    const video = new FakeVideo()
+    let ready!: (path: string) => void
+    const inputPath = vi.fn(
+      () => new Promise<string>(resolve => (ready = resolve))
+    )
+    const controller = new BurnInSourceFrameController({
+      inputPath,
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => `asset://${path}`,
+    })
+    expect(inputPath).not.toHaveBeenCalled()
+
+    const first = controller.frameAt(0)
+    await vi.waitFor(() => expect(inputPath).toHaveBeenCalled())
+    expect(video.src).toBe('')
+    ready('/proxy.mp4')
+    expect((await first).id).toBe(0)
+    expect(video.src).toBe('asset:///proxy.mp4')
+    await controller.frameAt(1000)
+    expect(inputPath).toHaveBeenCalledTimes(1)
+    controller.dispose()
+  })
+
+  it('names the reason when there is no file to read', async () => {
+    const controller = new BurnInSourceFrameController({
+      inputPath: () => Promise.reject(new Error('all encoders failed')),
+      frameIndex,
+      createVideo: () => new FakeVideo() as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+    await expect(controller.frameAt(0)).rejects.toThrow('all encoders failed')
+    expect(await controller.frameIfAvailable(0)).toBeNull()
+    controller.dispose()
+  })
+
+  it('does not wait for the file once the export is cancelled', async () => {
+    const video = new FakeVideo()
+    const abort = new AbortController()
+    const controller = new BurnInSourceFrameController({
+      inputPath: () => new Promise(() => {}),
+      frameIndex,
+      signal: abort.signal,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+    const picture = controller.frameIfAvailable(0)
+    abort.abort()
+    await expect(picture).rejects.toMatchObject({ name: 'AbortError' })
+    expect(video.src).toBe('')
+    controller.dispose()
+  })
+
   it('surfaces original-video decode failure', async () => {
     const video = new FakeVideo()
     video.failLoad = true
     const controller = new BurnInSourceFrameController({
-      inputPath: '/broken.mp4',
+      inputPath: async () => '/broken.mp4',
       frameIndex,
       createVideo: () => video as unknown as HTMLVideoElement,
       resolveSource: path => path,
@@ -305,7 +359,7 @@ describe('BurnInSourceFrameController', () => {
     const abort = new AbortController()
     abort.abort()
     const controller = new BurnInSourceFrameController({
-      inputPath: '/original.mp4',
+      inputPath: async () => '/original.mp4',
       frameIndex,
       signal: abort.signal,
       createVideo: () => video as unknown as HTMLVideoElement,

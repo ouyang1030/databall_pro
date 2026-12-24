@@ -166,6 +166,7 @@ import {
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
 import { resolvePersistenceRoot } from '../lib/persistenceRoot'
+import { pathOfPictures } from '../lib/proxy'
 import { findCrossedHold } from '@/features/vfx/lib/holdPlayback'
 import {
   holdClockDelayMs,
@@ -293,9 +294,9 @@ export function TelestrationPanel() {
     setBookmarkedPaths(new Set())
   }, [activeDir])
 
-  // Playback proxy (4K smoothness): play a 1080p proxy when built, else the
-  // original. `sourceDims` is the clip's true resolution — the space the
-  // calibration homography lives in — kept in a ref so the referentially
+  // Playback proxy (4K smoothness, HDR colours): play a 1080p proxy when built,
+  // else the original. `sourceDims` is the clip's true resolution — the space
+  // the calibration homography lives in — kept in a ref so the referentially
   // stable `drawFrame` can read it without re-subscribing.
   const {
     playbackPath,
@@ -3275,9 +3276,8 @@ export function TelestrationPanel() {
       settleExport = resolve
     })
     exportSettledRef.current = exportSettled
-    // Opens the file with the first picture asked of it.
     const sourceFrames = new BurnInSourceFrameController({
-      inputPath: selectedClip.path,
+      inputPath: () => pathOfPictures(projectDir, selectedClip.path),
       frameIndex: frameIndexRef.current,
       signal: abortController.signal,
     })

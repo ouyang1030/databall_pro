@@ -137,9 +137,9 @@ fn export_ranges(
         ));
     }
 
-    let source_s = crate::inference::video::probe(ffmpeg, video)
-        .map_err(|error| AppError::Internal(error.to_string()))
-        .map(|source| Some(source.duration_s).filter(|seconds| *seconds > 0.0))?;
+    let source = crate::inference::video::probe(ffmpeg, video)
+        .map_err(|error| AppError::Internal(error.to_string()))?;
+    let source_s = Some(source.duration_s).filter(|seconds| *seconds > 0.0);
     let dir = WorkDir::new()?;
     let part = |index: usize| dir.0.join(format!("{index}.mp4"));
     let cut = |index: usize, encoder: usize| {
@@ -153,6 +153,7 @@ fn export_ranges(
                     &part(index),
                     start_s,
                     duration,
+                    source.hdr_to_bt709.as_deref(),
                     &encoders[encoder],
                 )
             })
@@ -257,6 +258,7 @@ fn join(ffmpeg: &Path, parts: &[PathBuf], list: &Path, output: &Path) -> AppResu
 mod tests {
     use super::*;
     use crate::commands::ffmpeg_encoder::EncoderKind;
+    use crate::inference::video::hdr_clip;
     use std::cell::{Cell, RefCell};
     use std::process::Command;
 
@@ -362,6 +364,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(frames(&ffmpeg, &output), [false, true]);
+    }
+
+    #[test]
+    fn what_is_exported_from_an_hdr_video_is_normal_video() {
+        let Some(ffmpeg) = hdr_clip::ffmpeg() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("match.mp4");
+        hdr_clip::make(&ffmpeg, &source, "640x360");
+        let output = dir.path().join("out.mp4");
+        let failed = export_ranges(
+            &ffmpeg,
+            &source,
+            &output,
+            &[range(0.0, 0.08), range(0.12, 0.2)],
+            &[encoder("libx264")],
+            || false,
+            |_| {},
+        );
+        assert!(failed.unwrap().is_empty());
+        hdr_clip::assert_converted(&ffmpeg, &output);
     }
 
     #[test]

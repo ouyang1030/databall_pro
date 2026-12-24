@@ -85,7 +85,7 @@ When you start FFmpeg:
   `kill_on_drop(true)`.
 - Never put the app itself into the job object: the updater's installer would end with it.
 - If it writes to a temporary file, remove what an interruption leaves behind, as
-  `sweep_proxy_temp_files` does.
+  `sweep_proxy_temp_files` does, but only while no other job may still be writing one.
 - A stop that arrives during a start must cancel the start (`startup_cancelled`).
 
 ## Encoders
@@ -114,6 +114,20 @@ What happens when an encoder fails depends on the job:
   one-second segment is ready. Before the next try, FFmpeg is ended, the camera released and
   the unfinished files deleted. A running capture never changes its encoder.
 - **Capture from a network** copies the picture as it is.
+
+## HDR video
+
+Many phones record HDR. Few screens show it properly, and drawings have normal colours, so
+everything the app makes from it is normal video (BT.709): cuts, playback copies, exports, and
+the pictures for player detection. The original stays as it is.
+
+- `inference/video.rs` knows HDR by its transfer tag, PQ or HLG. `VideoProbe::hdr_to_bt709` is
+  then the filter that converts it, and `None` for normal video. Every job that reads the
+  picture of a user's video has to apply it.
+- The filter sets the tags of the file first. Some files have them only in the container, and
+  their pictures arrive without them.
+- It needs FFmpeg 8 or later. With an older one the job fails, and never writes wrong colours.
+  The tests for it do nothing there: `ci.yml` leaves them out, `build-ffmpeg.yml` runs them.
 
 ## Live capture
 

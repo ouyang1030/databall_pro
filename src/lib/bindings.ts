@@ -1558,9 +1558,14 @@ proxyPath: string | null;
 needsGeneration: boolean; 
 /**
  * True when the source is already small enough that a proxy would not
- * help (long edge ≤ cap) — the frontend just plays the original.
+ * help (long edge ≤ cap) — unless it is HDR, the frontend just plays the
+ * original.
  */
-sourceIsSmall: boolean }
+sourceIsSmall: boolean; 
+/**
+ * True when the clip is HDR (PQ or HLG). Its proxy is normal video.
+ */
+sourceIsHdr: boolean }
 /**
  * A descriptor attached to an annotation beside its tag, as a Sportscode
  * label is attached to an instance: a text with an optional group, such as

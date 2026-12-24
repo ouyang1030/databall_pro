@@ -247,6 +247,7 @@ drawings (`image2pipe`) and encodes the result once:
   than their picture. The drawings end the export.
 - Players take HD without a colour tag for BT.709. Such a clip is tagged before the drawings
   go on it, otherwise FFmpeg converts their colours with BT.601.
+- An [HDR](./ffmpeg-runtime.md#hdr-video) clip is converted before the drawings go on it.
 
 The first drawing tries the encoders in the order given in
 [ffmpeg-runtime.md](./ffmpeg-runtime.md#encoders). The first that encodes it is kept to the
@@ -286,11 +287,14 @@ several rates and with freezes. They also run every encoder the computer has:
 `cargo test --lib burn_in -- --nocapture` lists those that cannot be used.
 
 Effects that read the picture use `BurnInSourceFrameController`, a hidden media
-element loaded from the original clip rather than the interactive proxy. Each
-presentation frame maps to source time, snaps through the frame index, waits for `seeked`
-and `requestVideoFrameCallback`, and verifies the decoded `mediaTime` within
-half a source-frame interval. A repeated PTS in a hold reuses the confirmed
-frame. `prepare` sends the video on to the next picture as soon as one is drawn.
+element loaded from the original clip rather than the interactive proxy. Only an
+HDR clip is read from its proxy, which has the colours of the exported picture
+(`pathOfPictures`). An export with a magnifier waits until that is made, and fails
+if it cannot be. Each presentation frame maps to source time, snaps through the
+frame index, waits for `seeked` and `requestVideoFrameCallback`, and verifies the
+decoded `mediaTime` within half a source-frame interval. A repeated PTS in a hold
+reuses the confirmed frame. `prepare` sends the video on to the next picture as
+soon as one is drawn.
 `DrawContext.sourceFrame` makes this pixel source explicit; the drawer never
 falls back to an unrelated editor frame. A picture that is copied into a drawing
 is read through WebGL: the macOS webview brightens a video on a 2D canvas to suit

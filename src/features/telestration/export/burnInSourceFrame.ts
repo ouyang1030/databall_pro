@@ -16,7 +16,8 @@ const DEFAULT_TIMEOUT_MS = 10_000
 const MAX_FAILURES = 3
 
 export interface BurnInSourceFrameOptions {
-  inputPath: string
+  /** Gives the file to read. Asked once, with the first picture. */
+  inputPath: () => Promise<string>
   frameIndex: FrameIndex | null
   timeoutMs?: number
   createVideo?: () => HTMLVideoElement
@@ -60,6 +61,22 @@ function waitForEvent(
     target.addEventListener(eventName, onSuccess, { once: true })
     target.addEventListener('error', onError, { once: true })
     signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/** What `work` gives, or the end of the export if that comes first. */
+function unlessAborted<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () =>
+      reject(new DOMException('Burn-in export was cancelled', 'AbortError'))
+    if (signal?.aborted) onAbort()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    work
+      .then(resolve, reject)
+      .finally(() => signal?.removeEventListener('abort', onAbort))
   })
 }
 
@@ -110,12 +127,13 @@ function inFileColours(frame: DrawSourceFrame): DrawSourceFrame {
 /**
  * Decoder surface for effects that read the picture during an export: the
  * magnifier and the outlines of players in front of what is drawn on the
- * pitch. It is loaded from the original file and confirms the requested frame
- * independently of editor playback/proxy state.
+ * pitch. It reads its own file, not the editor's video, and confirms the
+ * requested frame independently of what is played there.
  */
 export class BurnInSourceFrameController {
   private readonly video: HTMLVideoElement
-  private readonly source: string
+  private readonly inputPath: () => Promise<string>
+  private readonly resolveSource: (path: string) => string
   private readonly frameIndex: FrameIndex | null
   private readonly timeoutMs: number
   private readonly signal: AbortSignal | undefined
@@ -144,7 +162,8 @@ export class BurnInSourceFrameController {
     this.video.muted = true
     this.video.preload = 'auto'
     this.video.playsInline = true
-    this.source = resolveSource(inputPath)
+    this.inputPath = inputPath
+    this.resolveSource = resolveSource
   }
 
   /** For outlines, which the export can do without: null when the picture
@@ -310,16 +329,20 @@ export class BurnInSourceFrameController {
   }
 
   private ensureReady(): Promise<void> {
-    if (!this.ready) {
-      this.ready = waitForEvent(
-        this.video,
-        'loadedmetadata',
-        this.timeoutMs,
-        this.signal
-      )
-      this.video.src = this.source
-      this.video.load()
-    }
+    this.ready ??= this.open()
     return this.ready
+  }
+
+  private async open(): Promise<void> {
+    const path = await unlessAborted(this.inputPath(), this.signal)
+    const loaded = waitForEvent(
+      this.video,
+      'loadedmetadata',
+      this.timeoutMs,
+      this.signal
+    )
+    this.video.src = this.resolveSource(path)
+    this.video.load()
+    await loaded
   }
 }

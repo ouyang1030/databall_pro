@@ -24,7 +24,7 @@ again from the video into `proxies/`. A Rust command reads and writes all of it,
 ├── clips/                           clips cut from the video
 ├── provider-data/<dataset id>/      sources.zip, the imported files, and exports/
 └── proxies/
-    ├── <name>.proxy.mp4             at most 1080p, for smooth playback
+    ├── <name>.proxy.mp4             at most 1080p and never HDR, for smooth playback
     └── <name>-<hash>.index.json     the time of every frame
 
 <app data folder>/

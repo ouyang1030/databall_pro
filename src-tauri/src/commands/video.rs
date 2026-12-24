@@ -136,6 +136,9 @@ fn trim_video_inner(
     // decodable and quick to open.
     let candidates = offline_encoder_candidates(OfflineEncodeJob::Trim)?;
     let duration = end_time - start_time;
+    let hdr_to_bt709 = crate::inference::video::probe(&ffmpeg, &input_canonical)
+        .ok()
+        .and_then(|source| source.hdr_to_bt709);
     let mut failures = Vec::new();
     let selected_encoder = 'attempts: {
         for candidate in &candidates {
@@ -146,6 +149,7 @@ fn trim_video_inner(
                 &temp_output,
                 start_time,
                 duration,
+                hdr_to_bt709.as_deref(),
                 candidate,
             ) {
                 Ok(()) => {
@@ -223,6 +227,7 @@ pub(super) fn run_trim_attempt(
     temp_output: &Path,
     start_time: f64,
     duration: f64,
+    filter: Option<&str>,
     candidate: &EncoderCandidate,
 ) -> Result<(), String> {
     let mut command = crate::utils::process::tied_command(ffmpeg);
@@ -234,6 +239,9 @@ pub(super) fn run_trim_attempt(
         .arg("-i")
         .arg(input_path)
         .args(["-t", &format!("{duration:.6}")]);
+    if let Some(filter) = filter {
+        command.args(["-vf", filter]);
+    }
     command
         .args(&candidate.args)
         .args([
@@ -384,14 +392,16 @@ fn auto_clip_annotation_inner(
             .map_err(|e| AppError::Internal(format!("Failed to create clips directory: {}", e)))?;
     }
 
+    let source = crate::inference::video::probe(&ffmpeg, &video_canonical).ok();
     let duration = clip_duration_within_source(
         start_time,
         end_time - start_time,
-        crate::inference::video::probe(&ffmpeg, &video_canonical)
-            .ok()
+        source
+            .as_ref()
             .map(|source| source.duration_s)
             .filter(|seconds| *seconds > 0.0),
     )?;
+    let hdr_to_bt709 = source.and_then(|source| source.hdr_to_bt709);
 
     // Generate filename: sanitize category and use frame range
     let safe_category = category
@@ -438,6 +448,7 @@ fn auto_clip_annotation_inner(
                 &temp_output,
                 start_time,
                 duration,
+                hdr_to_bt709.as_deref(),
                 candidate,
             ) {
                 Ok(()) => {
@@ -623,6 +634,7 @@ pub async fn get_media_url(
 mod tests {
     use super::*;
     use crate::commands::ffmpeg_encoder::EncoderKind;
+    use crate::inference::video::hdr_clip;
 
     fn media_fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -758,6 +770,7 @@ mod tests {
             &output,
             0.04,
             0.20,
+            None,
             &candidate,
         )
         .expect("exact trim should validate its media output");
@@ -767,6 +780,61 @@ mod tests {
         assert!((probe.duration_s - 0.20).abs() <= 0.05, "{probe:?}");
         assert!(std::fs::metadata(&output).unwrap().len() > 0);
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn what_is_cut_from_an_hdr_video_is_normal_video() {
+        let Some(ffmpeg) = hdr_clip::ffmpeg() else {
+            return;
+        };
+        let project = tempfile::tempdir().unwrap();
+        let file = |name: &str| project.path().join(name).to_string_lossy().to_string();
+        let video = file("match.mp4");
+        hdr_clip::make(&ffmpeg, Path::new(&video), "640x360");
+        let before = std::fs::read(&video).unwrap();
+
+        let trimmed = trim_video_inner(video.clone(), 0.04, 0.2, file("trimmed.mp4")).unwrap();
+        let clip = auto_clip_annotation_inner(
+            file(""),
+            video.clone(),
+            "annotation".into(),
+            "Attack".into(),
+            0.04,
+            0.2,
+        )
+        .unwrap();
+        for cut in [trimmed, clip] {
+            hdr_clip::assert_converted(&ffmpeg, Path::new(&cut));
+        }
+        assert_eq!(std::fs::read(&video).unwrap(), before);
+    }
+
+    #[test]
+    fn a_cut_of_a_normal_video_keeps_its_colours() {
+        let ffmpeg = get_ffmpeg_path().expect("ffmpeg is required for media integration tests");
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name).to_string_lossy().to_string();
+        let tags = "smpte170m/bt470bg/smpte170m";
+        let made = std::process::Command::new(&ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=red:s=640x360:r=25:d=0.4")
+            .args([
+                "-vf",
+                "setparams=colorspace=smpte170m:color_primaries=bt470bg:color_trc=smpte170m",
+            ])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(file("video.mp4"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+
+        let cut = trim_video_inner(file("video.mp4"), 0.04, 0.4, file("cut.mp4")).unwrap();
+        let described = std::process::Command::new(&ffmpeg)
+            .args(["-i", &cut])
+            .output()
+            .unwrap();
+        let described = String::from_utf8_lossy(&described.stderr);
+        assert!(described.contains(tags), "{described}");
     }
 
     #[test]

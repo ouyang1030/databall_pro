@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 
 import { logger } from '@/lib/logger'
 import { commands } from '@/lib/bindings'
+import { buildProxy } from '../lib/proxy'
 
 export interface ProxySource {
   /** The path the `<video>` element opens with (via `convertFileSrc`): a ready
@@ -57,7 +58,8 @@ const EMPTY: Resolved = {
 /**
  * Resolve the smoothest playback source for a clip: a 1080p proxy when one is
  * already built, otherwise the original (played immediately) while a proxy
- * encodes in the background.
+ * encodes in the background. An HDR clip has a proxy at any size, in the colours
+ * of its export.
  *
  * The element opens on `playbackPath` and that value does not change while the
  * clip is open. A proxy finishing mid-session is published as `swapTarget`
@@ -104,7 +106,7 @@ export function useProxySource(
         progress: 0,
       })
       if (!proxyPath && needsGeneration) {
-        const gen = await commands.generateProxy(projectDir, clipPath)
+        const gen = await buildProxy(projectDir, clipPath)
         if (token !== tokenRef.current) return
         if (gen.status === 'ok') {
           logger.info('[proxy] built; offering hot-swap', { path: gen.data })

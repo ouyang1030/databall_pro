@@ -13,6 +13,7 @@ use crate::commands::ffmpeg_encoder::{
 };
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
+use crate::inference::video::parse_probe;
 use crate::utils::path::{validate_parent_path, validate_path};
 use crate::utils::process::{spawn_tied, tied_command};
 use serde::Serialize;
@@ -161,11 +162,11 @@ fn delayed_by(freezes: &[(f64, f64)], fps: f64) -> String {
 /// Clip and drawings on the same grid of pictures, so that every drawing lies on the picture
 /// it was made for. `tpad` holds the last picture for as long as drawings arrive, which freezes
 /// it, and covers clips whose sound is longer than their picture; the drawings end the export.
-fn picture_graph(fps: f64, freezes: &[(f64, f64)], untagged_hd: bool) -> String {
-    let mut clip = Vec::new();
-    if untagged_hd {
-        clip.push(MARK_AS_BT709.to_string());
-    }
+///
+/// `colours` settles how the clip's colours are to be read. It comes first: the drawings are laid
+/// on normal video, and a frozen picture is converted once.
+fn picture_graph(fps: f64, freezes: &[(f64, f64)], colours: Option<String>) -> String {
+    let mut clip = Vec::from_iter(colours);
     if !freezes.is_empty() {
         clip.push(format!("setpts={}", delayed_by(freezes, fps)));
     }
@@ -308,8 +309,11 @@ impl BurnInJob {
         check_export_disk_space(&clip, &output, presentation_sec / duration_sec)?;
 
         let description = describe(&ffmpeg, &clip)?;
+        let colours = parse_probe(&description)
+            .and_then(|clip| clip.hdr_to_bt709)
+            .or_else(|| is_untagged_hd(&description).then(|| MARK_AS_BT709.to_string()));
         Ok(Self {
-            picture: picture_graph(fps, &freezes, is_untagged_hd(&description)),
+            picture: picture_graph(fps, &freezes, colours),
             sound: (!freezes.is_empty() && has_sound(&description))
                 .then(|| sound_graph(fps, &freezes)),
             ffmpeg,
@@ -906,6 +910,7 @@ pub async fn cancel_burn_in_export(app: AppHandle, export_id: String) -> AppResu
 mod tests {
     use super::*;
     use crate::commands::ffmpeg_encoder::EncoderKind;
+    use crate::inference::video::hdr_clip;
     use tempfile::TempDir;
 
     const NTSC: f64 = 30_000.0 / 1001.0;
@@ -1229,7 +1234,7 @@ mod tests {
             })
             .collect();
         let drawing = bench.drawings(&format!(
-            "-f lavfi -i color=black@0:s=1280x720:r=1:d=1 -vf format=rgba{squares}"
+            "-f lavfi -i color=black@0:s=1280x720:r=1:d=1,format=rgba{squares}"
         ));
         let session = bench.session(
             &bench.request(&clip, 25.0, 0.2),
@@ -1252,6 +1257,64 @@ mod tests {
                     "{hex}: {:?}",
                     &picture[at..at + 3]
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn drawings_keep_their_colours_on_an_hdr_clip() {
+        let Some(ffmpeg) = hdr_clip::ffmpeg() else {
+            return;
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let bench = Bench { ffmpeg, folder };
+        let clip = bench.file("clip.mp4");
+        hdr_clip::make(&bench.ffmpeg, &clip, "1280x720");
+        // Four squares on the white column of the clip, and what they are there.
+        const SQUARES: [(&str, [u8; 3]); 4] = [
+            ("white", [255, 255, 255]),
+            ("0xFACC15", [250, 204, 21]),
+            ("0xFF0000", [255, 0, 0]),
+            ("0x2563EB@0.5", [104, 136, 204]),
+        ];
+        let squares: String = SQUARES
+            .iter()
+            .enumerate()
+            .map(|(n, (colour, _))| {
+                format!(
+                    ",drawbox=x=0:y={}:w=320:h=80:c={colour}:t=fill:replace=1",
+                    n * 80
+                )
+            })
+            .collect();
+        let drawing = bench.drawings(&format!(
+            "-f lavfi -i color=black@0:s=1280x720:r=1:d=1,format=rgba{squares}"
+        ));
+
+        for holds in [vec![], vec![hold(80.0, 200.0)]] {
+            let mut request = bench.request(&clip, 25.0, 0.2);
+            request.holds = holds;
+            let session = bench.session(
+                &request,
+                vec![candidate(EncoderKind::X264, "-c:v libx264 -qp 0")],
+            );
+            let pictures = session.job.frame_count as usize;
+            let count = session.push_all(drawing.iter().cycle().take(pictures));
+            session.finish(count.unwrap()).unwrap();
+
+            hdr_clip::assert_converted(&bench.ffmpeg, &bench.file("export.mp4"));
+            let exported = bench.run("-i export.mp4 -f rawvideo -pix_fmt rgb24 -");
+            assert_eq!(exported.len(), pictures * 1280 * 720 * 3);
+            for picture in exported.chunks_exact(1280 * 720 * 3) {
+                hdr_clip::assert_colours(picture, 1280, 720);
+                for (n, (name, colour)) in SQUARES.iter().enumerate() {
+                    let at = ((n * 80 + 40) * 1280 + 160) * 3;
+                    let shown = &picture[at..at + 3];
+                    assert!(
+                        shown.iter().zip(colour).all(|(a, b)| a.abs_diff(*b) <= 2),
+                        "{name}: {shown:?}"
+                    );
+                }
             }
         }
     }

@@ -25,7 +25,7 @@ pub const DEFAULT_TARGET_MAX_DIM: usize = 1920;
 
 const STDERR_TAIL_LINES: usize = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VideoProbe {
     pub width: usize,
     pub height: usize,
@@ -33,6 +33,9 @@ pub struct VideoProbe {
     pub fps: f64,
     /// 0.0 when unknown.
     pub duration_s: f64,
+    /// For an HDR picture, the filter that turns it into normal video. The tag decides (PQ or
+    /// HLG), not the bit depth: clips cut by earlier versions have 8 bits and carry it too.
+    pub hdr_to_bt709: Option<String>,
 }
 
 /// Probe a video's dimensions / fps / duration by parsing `ffmpeg -i` stream
@@ -83,10 +86,6 @@ pub fn probe(ffmpeg: &Path, video_path: &Path) -> InferenceResult<VideoProbe> {
     }))
 }
 
-/// Extract `WxH` (+ fps, duration) from ffmpeg stream-info lines, e.g.
-/// `Stream #0:0(und): Video: h264 (High) ..., 1920x1080 [SAR 1:1 ...], 25 fps`.
-/// Only `Video:` lines are considered for dimensions/fps so an audio stream
-/// can't confuse it.
 /// Whether the stream described up to here is shown turned by a quarter, by the
 /// rest of its description. Phones store a video filmed upright lying down with a
 /// note to turn it, which FFmpeg and the webview follow.
@@ -98,11 +97,41 @@ fn is_shown_turned<'a>(rest: impl Iterator<Item = &'a str>) -> bool {
         .is_some_and(|degrees| (degrees.abs() % 180.0 - 90.0).abs() < 1.0)
 }
 
-fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
+/// `perceptual` keeps the detail in what is brighter than normal white, such as clouds. FFmpeg
+/// has these options since version 8.
+///
+/// The tags are set again because some files carry them only in the container, and their pictures
+/// reach the filter without. HDR without the first two is BT.2020.
+fn hdr_to_bt709(matrix: &str, primaries: &str, transfer: &str) -> String {
+    let matrix = if matrix == "unknown" {
+        "bt2020nc"
+    } else {
+        matrix
+    };
+    let primaries = if primaries == "unknown" {
+        "bt2020"
+    } else {
+        primaries
+    };
+    format!(
+        "setparams=colorspace={matrix}:color_primaries={primaries}:color_trc={transfer},\
+         scale=out_transfer=bt709:out_primaries=bt709:out_color_matrix=bt709:out_range=tv\
+         :intent=perceptual,format=yuv420p"
+    )
+}
+
+/// Extract `WxH` (+ fps, duration, HDR) from ffmpeg stream-info lines, e.g.
+/// `Stream #0:0(und): Video: h264 (High) ..., 1920x1080 [SAR 1:1 ...], 25 fps`.
+/// Only `Video:` lines are considered for dimensions/fps so an audio stream
+/// can't confuse it.
+pub(crate) fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
     let dims = regex::Regex::new(r"(\d{2,5})x(\d{2,5})").expect("static regex");
     let fps_re = regex::Regex::new(r"([\d.]+) fps").expect("static regex");
     let dur_re =
         regex::Regex::new(r"Duration: (\d+):(\d{2}):(\d{2}(?:\.\d+)?)").expect("static regex");
+    // As in `yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67, progressive)`.
+    let hdr =
+        regex::Regex::new(r"([\w-]+)/([\w-]+)/(smpte2084|arib-std-b67)\b").expect("static regex");
 
     let mut duration_s = 0.0;
     if let Some(c) = dur_re.captures(ffmpeg_stderr) {
@@ -135,6 +164,9 @@ fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
                     height,
                     fps,
                     duration_s,
+                    hdr_to_bt709: hdr
+                        .captures(line)
+                        .map(|tags| hdr_to_bt709(&tags[1], &tags[2], &tags[3])),
                 });
             }
         }
@@ -158,15 +190,22 @@ pub fn resolve_decode_source(
     project_dir: &Path,
     clip_path: &Path,
 ) -> (std::path::PathBuf, Option<(usize, usize)>) {
-    let source_dims = probe(ffmpeg, clip_path).ok().map(|p| (p.width, p.height));
+    let source = probe(ffmpeg, clip_path).ok();
     // The path and the freshness rule come from `commands::proxy`, which owns
     // them — this module used to carry its own copy of both, and a divergence
     // would silently drop the pipeline back to full-resolution decode rather
     // than raising anything.
     let proxy = crate::commands::proxy::proxy_path_for(project_dir, clip_path);
-    match source_dims {
-        Some(dims) if crate::commands::proxy::proxy_is_fresh(&proxy, clip_path) => {
-            (proxy, Some(dims))
+    match source {
+        Some(source)
+            if crate::commands::proxy::proxy_is_fresh(
+                ffmpeg,
+                &proxy,
+                clip_path,
+                source.hdr_to_bt709.is_some(),
+            ) =>
+        {
+            (proxy, Some((source.width, source.height)))
         }
         _ => (clip_path.to_path_buf(), None),
     }
@@ -267,6 +306,7 @@ impl FrameStream {
         if decode_scale != 1.0 {
             filters.push(format!("scale={processed_w}:{processed_h}"));
         }
+        filters.extend(probe.hdr_to_bt709.clone());
         filters.push("showinfo".into());
 
         let mut command = Command::new(ffmpeg);
@@ -350,8 +390,8 @@ impl FrameStream {
         })
     }
 
-    pub fn probe(&self) -> VideoProbe {
-        self.probe
+    pub fn probe(&self) -> &VideoProbe {
+        &self.probe
     }
 
     /// Best-effort count of frames this stream will yield, for progress UI.
@@ -473,6 +513,83 @@ impl Drop for FrameStream {
     }
 }
 
+/// A small HDR clip of known colours, for the tests of everything that cuts, copies, exports or
+/// decodes one.
+#[cfg(test)]
+pub(crate) mod hdr_clip {
+    use super::*;
+
+    /// Its four columns after the conversion: normal white, a red shirt, grass, a floodlight.
+    pub(crate) const COLOURS: [[u8; 3]; 4] = [
+        [172, 172, 172],
+        [148, 49, 44],
+        [61, 92, 51],
+        [254, 254, 254],
+    ];
+
+    /// The FFmpeg of the tests, or None if it is older than version 8, as on some Linux systems.
+    /// The one we ship must not be.
+    pub(crate) fn ffmpeg() -> Option<std::path::PathBuf> {
+        let ffmpeg = crate::commands::video::get_ffmpeg_path().ok()?;
+        let help = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-h", "filter=scale"])
+            .output()
+            .ok()?;
+        let converts = String::from_utf8_lossy(&help.stdout).contains("out_transfer");
+        assert!(converts || std::env::var_os("DATABALLPRO_FFMPEG").is_none());
+        converts.then_some(ffmpeg)
+    }
+
+    /// Five pictures at 25 a second, coded as HLG in 8 bits, as earlier versions cut them.
+    pub(crate) fn make(ffmpeg: &Path, path: &Path, size: &str) {
+        let columns = |codes: [u8; 4]| {
+            let [a, b, c, d] = codes;
+            format!("'if(lt(X,W/4),{a},if(lt(X,W/2),{b},if(lt(X,W*3/4),{c},{d})))'")
+        };
+        let run = Command::new(ffmpeg)
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("color=gray:s=64x36:r=25:d=0.2")
+            .arg("-vf")
+            .arg(format!(
+                "format=yuv420p,geq=lum={}:cb={}:cr={},scale=s={size}:flags=neighbor,\
+                 setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67",
+                columns([180, 86, 91, 235]),
+                columns([128, 111, 112, 128]),
+                columns([128, 165, 120, 128]),
+            ))
+            .args(["-c:v", "libx264", "-qp", "0"])
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+    }
+
+    /// Whether `picture`, in RGB, has the colours of the clip in its lower half.
+    pub(crate) fn assert_colours(picture: &[u8], width: usize, height: usize) {
+        for (column, colour) in COLOURS.iter().enumerate() {
+            let at = (height * 3 / 4 * width + width * (2 * column + 1) / 8) * 3;
+            let shown = &picture[at..at + 3];
+            assert!(
+                shown.iter().zip(colour).all(|(a, b)| a.abs_diff(*b) <= 4),
+                "column {column} is {shown:?} and not {colour:?}"
+            );
+        }
+    }
+
+    /// Whether the file is normal video and has the colours of the clip.
+    pub(crate) fn assert_converted(ffmpeg: &Path, path: &Path) {
+        let probe = probe(ffmpeg, path).unwrap();
+        assert_eq!(probe.hdr_to_bt709, None);
+        let run = Command::new(ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert_colours(&run.stdout, probe.width, probe.height);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,6 +703,78 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'match.mp4':
             ));
             let probe = probe(&ffmpeg, &dir.path().join("turned.mp4")).expect("clip probes");
             assert_eq!((probe.width, probe.height), size, "{degrees} degrees");
+        }
+    }
+
+    #[test]
+    fn the_tag_tells_hdr_from_normal_video() {
+        let conversion = |colours: &str| {
+            let line = format!("Stream #0:0: Video: hevc (Main 10), {colours}, 1920x1080, 30 fps");
+            parse_probe(&line).unwrap().hdr_to_bt709
+        };
+        for (colours, read_as) in [
+            (
+                "yuv420p10le(tv, bt2020nc/bt2020/smpte2084, progressive)",
+                "setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=smpte2084,",
+            ),
+            (
+                "yuv420p10le(tv, bt2020nc/smpte432/arib-std-b67)",
+                "setparams=colorspace=bt2020nc:color_primaries=smpte432:color_trc=arib-std-b67,",
+            ),
+            // Cut by an earlier version.
+            (
+                "yuv420p(tv, unknown/unknown/arib-std-b67, progressive)",
+                "setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67,",
+            ),
+        ] {
+            let filter = conversion(colours).expect(colours);
+            assert!(filter.starts_with(read_as), "{colours}: {filter}");
+        }
+        for colours in [
+            "yuv420p",
+            "yuv420p(tv, bt709, progressive)",
+            "yuv420p(tv, bt470bg/unknown/unknown)",
+            "yuv420p10le(tv)",
+            "yuv420p10le(tv, bt2020nc/bt2020/bt2020-10, progressive)",
+        ] {
+            assert_eq!(conversion(colours), None, "{colours}");
+        }
+    }
+
+    #[test]
+    fn an_hdr_clip_is_decoded_as_normal_video() {
+        let Some(ffmpeg) = hdr_clip::ffmpeg() else {
+            return;
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+        let clip = dir.path().join("clip.mp4");
+        hdr_clip::make(&ffmpeg, &clip, "640x360");
+        // The same with the tags in the container only.
+        let untagged = dir.path().join("untagged.mp4");
+        let copied = Command::new(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&clip)
+            .args(["-c", "copy", "-bsf:v"])
+            .arg(
+                "h264_metadata=colour_primaries=2:transfer_characteristics=2:matrix_coefficients=2",
+            )
+            .arg(&untagged)
+            .status();
+        assert!(copied.is_ok_and(|status| status.success()));
+
+        for clip in [clip, untagged] {
+            for target_max_dim in [DEFAULT_TARGET_MAX_DIM, 400] {
+                let mut stream =
+                    FrameStream::open(&ffmpeg, &clip, 1, target_max_dim, None).expect("opens");
+                let frame = stream.next().expect("a picture").expect("decodes").image;
+                let rgb: Vec<u8> = frame
+                    .data
+                    .chunks_exact(3)
+                    .flat_map(|bgr| [bgr[2], bgr[1], bgr[0]])
+                    .collect();
+                hdr_clip::assert_colours(&rgb, frame.width, frame.height);
+                assert_eq!(stream.count(), 4);
+            }
         }
     }
 
