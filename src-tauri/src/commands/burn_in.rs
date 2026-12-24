@@ -199,10 +199,50 @@ fn describe(ffmpeg: &Path, path: &Path) -> AppResult<String> {
     Ok(String::from_utf8_lossy(&output.stderr).to_string())
 }
 
-fn has_sound(description: &str) -> bool {
-    description
+#[derive(Debug, PartialEq)]
+enum Sound {
+    Copy,
+    Aac,
+    Freeze(String),
+}
+
+fn plan_sound(description: &str, fps: f64, freezes: &[(f64, f64)]) -> Sound {
+    // FFmpeg automatically selects a stream. Only request copy if every
+    // possible choice is known to mux into MP4 on the release runtime.
+    for line in description
         .lines()
-        .any(|line| line.contains("Stream #") && line.contains("Audio:"))
+        .filter(|line| line.trim_start().starts_with("Stream #"))
+    {
+        let Some((_, audio)) = line.split_once("Audio:") else {
+            continue;
+        };
+        if !freezes.is_empty() {
+            return Sound::Freeze(sound_graph(fps, freezes));
+        }
+        let codec = audio
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(',');
+        if !matches!(
+            codec,
+            "aac"
+                | "mp3"
+                | "alac"
+                | "flac"
+                | "ac3"
+                | "eac3"
+                | "opus"
+                | "pcm_s16le"
+                | "pcm_s24le"
+                | "pcm_s32le"
+                | "pcm_f32le"
+                | "pcm_f64le"
+        ) {
+            return Sound::Aac;
+        }
+    }
+    Sound::Copy
 }
 
 /// Whether the clip is HD and does not say how its colours are coded, as in
@@ -260,8 +300,7 @@ struct BurnInJob {
     partial: PathBuf,
     fps: f64,
     picture: String,
-    /// None copies the clip's sound as it is.
-    sound: Option<String>,
+    sound: Sound,
     frame_count: u32,
     presentation_sec: f64,
     candidates: Vec<EncoderCandidate>,
@@ -314,8 +353,7 @@ impl BurnInJob {
             .or_else(|| is_untagged_hd(&description).then(|| MARK_AS_BT709.to_string()));
         Ok(Self {
             picture: picture_graph(fps, &freezes, colours),
-            sound: (!freezes.is_empty() && has_sound(&description))
-                .then(|| sound_graph(fps, &freezes)),
+            sound: plan_sound(&description, fps, &freezes),
             ffmpeg,
             clip,
             output,
@@ -342,12 +380,15 @@ impl BurnInJob {
 
     fn export_args(&self, candidate: &EncoderCandidate) -> Vec<String> {
         let mut args = match &self.sound {
-            Some(sound) => self.args(&format!("{};{sound}", self.picture), candidate),
-            None => self.args(&self.picture, candidate),
+            Sound::Freeze(sound) => self.args(&format!("{};{sound}", self.picture), candidate),
+            Sound::Copy | Sound::Aac => self.args(&self.picture, candidate),
         };
         match &self.sound {
-            Some(_) => args.extend(["-c:a", "aac", "-ar", "48000", "-ac", "2"].map(String::from)),
-            None => args.extend(["-c:a", "copy"].map(String::from)),
+            Sound::Freeze(_) => {
+                args.extend(["-c:a", "aac", "-ar", "48000", "-ac", "2"].map(String::from))
+            }
+            Sound::Aac => args.extend(["-c:a", "aac"].map(String::from)),
+            Sound::Copy => args.extend(["-c:a", "copy"].map(String::from)),
         }
         args.extend(
             [
@@ -1192,6 +1233,56 @@ mod tests {
             .export(&bench.numbered_drawings(), &shown);
         let expected: Vec<_> = shown.iter().map(|n| (*n, *n)).collect();
         assert_eq!(bench.lit_columns(), expected);
+    }
+
+    #[test]
+    fn copy_requires_all_candidate_audio_streams_to_fit_mp4() {
+        let aac = "  Stream #0:1(eng): Audio: aac (LC), 48000 Hz, stereo";
+        let mixed = format!("{aac}\n  Stream #0:2: Audio: wmav2, 44100 Hz");
+        assert_eq!(plan_sound(aac, 25.0, &[]), Sound::Copy);
+        assert_eq!(
+            plan_sound("Stream #0:1: Audio: opus, 48000 Hz", 25.0, &[]),
+            Sound::Copy
+        );
+        assert_eq!(plan_sound(&mixed, 25.0, &[]), Sound::Aac);
+        assert!(matches!(
+            plan_sound(&mixed, 25.0, &[(0.0, 5.0)]),
+            Sound::Freeze(_)
+        ));
+        assert_eq!(
+            plan_sound("Stream #0:0: Video: h264", 25.0, &[(0.0, 5.0)]),
+            Sound::Copy
+        );
+    }
+
+    #[test]
+    fn burn_in_copies_pcm_and_converts_incompatible_audio_to_aac() {
+        let Some(bench) = Bench::new() else { return };
+        let drawings = bench.numbered_drawings();
+        for (name, codec, expected) in [
+            ("linear.mov", "pcm_s16le", "pcm_s16le"),
+            ("alaw.mov", "pcm_alaw", "aac"),
+            ("windows.mkv", "wmav2", "aac"),
+        ] {
+            bench.run(&format!(
+                "-f lavfi -i color=black:s=320x64:r=25:d=0.4
+                 -f lavfi -i anullsrc=r=48000:cl=stereo:d=0.4
+                 -c:v libx264 -pix_fmt yuv420p -c:a {codec} {name}"
+            ));
+            let request = bench.request(&bench.file(name), 25.0, 0.4);
+            bench
+                .session(&request, vec![x264()])
+                .export(&drawings, &with_freezes(10, &[]));
+            let info = describe(&bench.ffmpeg, &bench.file("export.mp4")).unwrap();
+            assert!(info.contains(&format!("Audio: {expected}")), "{info}");
+            assert_eq!(
+                bench
+                    .run("-i export.mp4 -an -f rawvideo -pix_fmt gray -")
+                    .len(),
+                10 * 320 * 64
+            );
+            assert!(!bench.run("-i export.mp4 -vn -f s16le -").is_empty());
+        }
     }
 
     #[test]

@@ -242,7 +242,10 @@ drawings (`image2pipe`) and encodes the result once:
   the pictures of a phone's clip do not come at even intervals.
 - A freeze lasts a whole number of pictures (`wholeFramesMs`). `setpts` moves everything
   after the frozen picture back by that many, and `fps` repeats the picture in the gap. The
-  sound is silent there and has to be encoded again; without freezes it is copied.
+  sound is silent there and is encoded again as AAC.
+- Without freezes, FFmpeg copies sound if all candidate tracks use known MP4 codecs.
+  Otherwise it encodes the automatically selected track as AAC, including A-law from
+  MOV and Windows Media Audio from MKV. Silent clips stay silent.
 - `tpad` holds the last picture as long as drawings arrive, for clips whose sound is longer
   than their picture. The drawings end the export.
 - Players take HD without a colour tag for BT.709. Such a clip is tagged before the drawings
