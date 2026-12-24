@@ -5,22 +5,23 @@ stores. They talk through Tauri's global events, in `src/lib/cross-window-sync.t
 
 ## Event Catalog
 
-| Event Name                      | Direction                  | Payload                                  | Purpose                                       |
-| ------------------------------- | -------------------------- | ---------------------------------------- | --------------------------------------------- |
-| `cross:playback-sync`           | Main → Code Window         | `{ currentFrame, isPlaying }`            | Broadcast playback state                      |
-| `cross:toggle-playback`         | Code Window → Main         | (none)                                   | Request play/pause toggle                     |
-| `cross:step-frame`              | Code Window → Main         | `{ direction: 'forward' \| 'backward' }` | Request frame step                            |
-| `cross:annotation-changed`      | Rust, Main → Main          | `{ projectDir, projectId }`              | Load the annotations again                    |
-| `cross:layout-changed`          | Code Window → Main         | `{ projectDir }`                         | Notify button layout changed                  |
-| `cross:embed-code-window`       | Code Window → Main         | `{ embed: boolean }`                     | Apply and persist placement                   |
-| `cross:code-window-request`     | Code Window → Main         | `CodeWindowRequest`                      | Route tag/edit/save/cancel/connection actions |
-| `cross:code-window-state`       | Main → Code Window         | `CodeWindowSnapshot`                     | Mirror session, mode and pending              |
-| `cross:project-changed`         | Main → Code Window         | `{ projectDir }`                         | Load the active project                       |
-| `cross:project-cleared`         | Main → Code Window         | (none)                                   | Clear project state                           |
-| `cross:request-current-project` | Code Window → Main         | (none)                                   | Ask for the active project again              |
-| `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                    |
-| `cross:matrix-state`            | Main → Matrix window       | `MatrixWindowSnapshot`                   | Everything the Matrix window shows            |
-| `cross:matrix-request`          | Matrix window → Main       | `MatrixWindowRequest`                    | Play, steer the list, change rows and filter  |
+| Event Name                      | Direction                  | Payload                                  | Purpose                                                             |
+| ------------------------------- | -------------------------- | ---------------------------------------- | ------------------------------------------------------------------- |
+| `cross:playback-sync`           | Main → Code Window         | `{ currentFrame, isPlaying }`            | Broadcast playback state                                            |
+| `cross:toggle-playback`         | Code Window → Main         | (none)                                   | Request play/pause toggle                                           |
+| `cross:step-frame`              | Code Window → Main         | `{ direction: 'forward' \| 'backward' }` | Request frame step                                                  |
+| `cross:annotation-changed`      | Rust, Main → Main          | `{ projectDir, projectId }`              | Load the annotations again                                          |
+| `cross:layout-changed`          | Code Window → Main         | `{ projectDir }`                         | Notify button layout changed                                        |
+| `cross:embed-code-window`       | Code Window → Main         | `{ embed: boolean }`                     | Apply and persist placement                                         |
+| `cross:code-window-request`     | Code Window → Main         | `CodeWindowRequest`                      | Route tag/edit/save/cancel/connection actions                       |
+| `cross:code-window-state`       | Main → Code Window         | `CodeWindowSnapshot`                     | Mirror session, mode and pending                                    |
+| `cross:project-changed`         | Main → Code Window         | `{ projectDir }`                         | Load the active project                                             |
+| `cross:project-cleared`         | Main → Code Window         | (none)                                   | Clear project state                                                 |
+| `cross:request-current-project` | Code Window → Main         | (none)                                   | Ask for the active project again                                    |
+| `cross:language-changed`        | Any window → other windows | `{ language }`                           | Keep translated UI in sync                                          |
+| `cross:match-inputs-changed`    | Main → Telestration        | `MatchInputsChange`                      | Refresh player matches after a saved clock or active dataset change |
+| `cross:matrix-state`            | Main → Matrix window       | `MatrixWindowSnapshot`                   | Everything the Matrix window shows                                  |
+| `cross:matrix-request`          | Matrix window → Main       | `MatrixWindowRequest`                    | Play, steer the list, change rows and filter                        |
 
 `theme-changed` is older and does not go through this module. `ThemeProvider` sends it to
 every window with the chosen theme as a string: `light`, `dark` or `system`.
@@ -140,3 +141,12 @@ Retag/Undo/Redo emit `cross:annotation-changed` from Rust only after a changed
 transaction commits. MainWindow filters project ID **and directory** before
 loading annotations; project epochs also fence late loads and mutation results.
 No-op, failed, and draft replacements emit no committed-data event.
+
+## Player matching
+
+The editor subscribes before opening its project. A clock notification carries
+the saved offset in milliseconds and drift rate. A dataset notification follows
+activation even when the subsequent Pitch refresh fails. Both require the same
+project ID and directory. A clock arriving during open takes precedence over
+the opening read. Each change retires pending matches and roster lookups,
+redraws paused plates and cancels any plate export still reading that dataset.

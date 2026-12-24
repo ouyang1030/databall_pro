@@ -34,6 +34,7 @@ import { FIFA_CODER_ID } from '@/features/annotation/utils/fifaRows'
 import { useAnnotationStore } from './annotationStore'
 import i18n from '@/i18n/config'
 import { toast } from 'sonner'
+import { emitMatchInputsChanged } from '@/lib/cross-window-sync'
 import { logger } from '@/lib/logger'
 
 // Module-level listener handles so live job subscriptions survive hot reloads.
@@ -430,6 +431,13 @@ export const useTrackingStore = create<TrackingState>()(
             return 'failed'
           }
           const imported = result.data.imported
+          if (imported) {
+            emitMatchInputsChanged({
+              kind: 'dataset',
+              projectId: project.id,
+              projectDir: project.projectDir,
+            })
+          }
           const diagnostics = result.data.diagnostics
           set({ importPhase: 'refreshing' })
           // Keep import status visible until Pitch has swapped to the refreshed
@@ -518,11 +526,27 @@ export const useTrackingStore = create<TrackingState>()(
           if (result.status === 'error') {
             throw new Error(result.error.message)
           }
+          const current = useProjectStore.getState().currentProject
+          const changed =
+            current?.syncOffsetMs !== offsetMs ||
+            current?.driftRate !== driftRate
+          if (changed) {
+            emitMatchInputsChanged({
+              kind: 'clock',
+              projectDir: project.projectDir,
+              projectId: project.id,
+              syncOffsetMs: result.data.syncOffsetMs,
+              driftRate: result.data.driftRate,
+            })
+          }
+          if (
+            current?.id !== project.id ||
+            current.projectDir !== project.projectDir
+          )
+            return
           useProjectStore.getState().setCurrentProject(result.data)
           logger.info('Saved sync params', { offsetMs, driftRate })
           // FIFA's timeline stays where its import placed it.
-          const changed =
-            project.syncOffsetMs !== offsetMs || project.driftRate !== driftRate
           const hasFifa = useAnnotationStore
             .getState()
             .annotations.some(

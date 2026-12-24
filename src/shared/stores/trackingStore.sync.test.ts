@@ -6,6 +6,7 @@ import type {
   Annotation,
   TrackingFrame as BindingTrackingFrame,
 } from '@/lib/bindings'
+import { emit } from '@tauri-apps/api/event'
 import { toast } from 'sonner'
 import { useAnnotationStore } from './annotationStore'
 
@@ -463,6 +464,7 @@ describe('TrackingStore provider import lifecycle', () => {
   beforeEach(() => {
     mockProject.state.currentProject.id = 'test-project'
     useTrackingStore.getState().reset()
+    vi.mocked(emit).mockClear()
     vi.mocked(commands.importProviderBundle).mockReset()
   })
 
@@ -511,6 +513,11 @@ describe('TrackingStore provider import lifecycle', () => {
       expect(useTrackingStore.getState().importPhase).toBe('refreshing')
     })
 
+    expect(emit).toHaveBeenCalledWith('cross:match-inputs-changed', {
+      kind: 'dataset',
+      projectDir: '/tmp/test',
+      projectId: 'test-project',
+    })
     finishRefresh?.(true)
     await expect(importPromise).resolves.toBe('imported')
     expect(useTrackingStore.getState().isImporting).toBe(false)
@@ -530,6 +537,7 @@ describe('TrackingStore provider import lifecycle', () => {
     await expect(
       useTrackingStore.getState().importTrackingData(['/tmp/current.csv'])
     ).resolves.toBe('unchanged')
+    expect(emit).not.toHaveBeenCalled()
     expect(useTrackingStore.getState().syncOffset).toBe(12.5)
     expect(useTrackingStore.getState().driftRate).toBe(1.003)
   })
@@ -556,7 +564,25 @@ describe('TrackingStore command errors', () => {
     expect(useTrackingStore.getState().error).toContain('damaged gap row')
   })
 
+  it('only broadcasts committed clock values', async () => {
+    vi.mocked(emit).mockClear()
+    useTrackingStore.setState({ syncOffset: 45, driftRate: 1.002 })
+    vi.mocked(commands.updateProjectSyncOffset).mockResolvedValueOnce({
+      status: 'ok',
+      data: { ...savedProject, syncOffsetMs: 45000, driftRate: 1.002 },
+    })
+    await useTrackingStore.getState().saveSyncParams()
+    expect(emit).toHaveBeenCalledWith('cross:match-inputs-changed', {
+      kind: 'clock',
+      projectId: 'test-project',
+      projectDir: '/tmp/test',
+      syncOffsetMs: 45000,
+      driftRate: 1.002,
+    })
+  })
+
   it('surfaces a failed sync save', async () => {
+    vi.mocked(emit).mockClear()
     vi.mocked(commands.updateProjectSyncOffset).mockResolvedValueOnce({
       status: 'error',
       error: { type: 'Database', message: 'sync write failed' },
@@ -564,6 +590,7 @@ describe('TrackingStore command errors', () => {
 
     await useTrackingStore.getState().saveSyncParams()
 
+    expect(emit).not.toHaveBeenCalled()
     expect(useTrackingStore.getState().error).toContain('sync write failed')
   })
 })

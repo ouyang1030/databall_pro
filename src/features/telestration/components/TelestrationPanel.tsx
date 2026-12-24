@@ -192,6 +192,10 @@ import {
   useAutoTrackingPipeline,
   maybeAutoStartAiTracking,
 } from '../hooks/useAutoTrackingPipeline'
+import {
+  useTelestrationProject,
+  guardPlateExport,
+} from '../hooks/useTelestrationProject'
 import { useClipDiscovery } from '../hooks/useClipDiscovery'
 import { useProxySource } from '../hooks/useProxySource'
 import {
@@ -251,7 +255,8 @@ export function TelestrationPanel() {
   } = useClipDiscovery()
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null)
   const selectedVideoId = selectedClip?.name ?? null
-  const [projectId, setProjectId] = useState<string | null>(null)
+  const { projectId, matchEpoch, matchSignal } =
+    useTelestrationProject(projectDir)
 
   // Sync window title with current project and language
   useEffect(() => {
@@ -487,6 +492,7 @@ export function TelestrationPanel() {
     })
   const { preparePlayerMatchAt, getPlayerMatchAt } = usePlayerMatch({
     projectId,
+    matchEpoch,
     clip: selectedClip,
     durationMs: proxySourceDurationMs,
     fps: frameIndex?.fps ?? null,
@@ -985,49 +991,6 @@ export function TelestrationPanel() {
       logger.warn('[calibration] inline save failed', { error: saved.error })
     }
   }, [calibrationRef])
-
-  useEffect(() => {
-    if (!projectDir) return
-    let cancelled = false
-    void (async () => {
-      // Reuse the already-open project if the home screen / parent route
-      // opened it before this panel mounted. Without this check we'd hit
-      // open_project twice (once on the route landing, once here), each
-      // re-running gap detection + reloading all tracking frames — wasted
-      // IO and a second DuckDB scan that shows up in the logs.
-      const existing = useProjectStore.getState().currentProject
-      const project =
-        existing?.projectDir === projectDir
-          ? existing
-          : await (async () => {
-              const opened = await commands.openProject(projectDir)
-              if (opened.status !== 'ok') {
-                logger.warn('[telestration] could not resolve project id', {
-                  error: opened.error,
-                })
-                return null
-              }
-              useProjectStore.getState().setCurrentProject(opened.data)
-              return opened.data
-            })()
-      if (cancelled || !project) return
-
-      const tracking = useTrackingStore.getState()
-      // Only reset+reload tracking when switching projects — re-mounting on
-      // the same project shouldn't blow away an in-flight tracking job or
-      // re-issue the loadAll IPC.
-      if (existing?.projectDir !== projectDir) {
-        tracking.reset()
-        tracking.initFromProject(project)
-        await tracking.loadTrackingData()
-        if (cancelled) return
-      }
-      setProjectId(project.id)
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [projectDir])
 
   const onManualCalibrationSaved = autoTracking.resumeWithCalibration
 
@@ -2348,7 +2311,7 @@ export function TelestrationPanel() {
     const movedOn =
       selectedClipPathRef.current !== selectedClip.path ||
       store.selectedTool !== 'playerPlate'
-    if (movedOn || match === null) return
+    if (movedOn || matchSignal.aborted || match === null) return
     if (match === 'no-boxes') {
       const { status } = await ensureTrackingForFollow({
         projectId,
@@ -3239,6 +3202,11 @@ export function TelestrationPanel() {
     // back to its source time (frozen inside holds), while the Rust side
     // freezes the clip from the same hold list.
     const exportEffects = exportModel.effects
+    const unguard = exportEffects.some(effect => effect.kind === 'playerPlate')
+      ? guardPlateExport(matchSignal, abortController, () =>
+          toast.warning(t('telestration.export.matchChanged'))
+        )
+      : undefined
     const exportShowBoxes = drawStateRef.current.showBoxes
     const exportShowFieldLines = drawStateRef.current.showFieldLines
     const exportDimensions = sourceDimsRef.current ?? {
@@ -3396,6 +3364,7 @@ export function TelestrationPanel() {
         description: err instanceof Error ? err.message : String(err),
       })
     } finally {
+      unguard?.()
       sourceFrames.dispose()
       if (exportAbortRef.current === abortController) {
         exportAbortRef.current = null

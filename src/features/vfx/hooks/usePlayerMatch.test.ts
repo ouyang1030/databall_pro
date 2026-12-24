@@ -29,6 +29,7 @@ const clip = {
   path: '/project/clips/Pressing_60000_72000_1a2b3c4d.mp4',
 }
 const options = {
+  matchEpoch: 0,
   projectId: 'project',
   clip: clip as { name: string; path: string } | null,
   durationMs: 12_000 as number | null,
@@ -167,6 +168,35 @@ describe('usePlayerMatch', () => {
     expect(await settle(() => result.current.preparePlayerMatchAt(0))).toBe(
       'no-data'
     )
+  })
+
+  it('drops an old read, then refreshes both misses and successes at the same clock', async () => {
+    let finish!: (value: PlayerMatch) => void
+    mocks.load
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+      )
+      .mockResolvedValueOnce('no-match')
+    const { result, rerender } = render()
+    const stale = result.current.preparePlayerMatchAt(0)
+    rerender({ ...options, matchEpoch: 1 })
+    finish(match)
+    expect(await settle(() => stale)).toBeNull()
+    expect(await settle(() => result.current.preparePlayerMatchAt(0))).toBe(
+      'no-match'
+    )
+    rerender({ ...options, matchEpoch: 2 })
+    expect(await settle(() => result.current.preparePlayerMatchAt(0))).toBe(
+      match
+    )
+    rerender({ ...options, matchEpoch: 3 })
+    expect(await settle(() => result.current.preparePlayerMatchAt(0))).toBe(
+      match
+    )
+    expect(mocks.load).toHaveBeenCalledTimes(4)
   })
 
   it('reads again after a new calibration or new boxes', async () => {

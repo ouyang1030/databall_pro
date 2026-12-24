@@ -38,6 +38,7 @@ interface Stretch {
 }
 
 interface UsePlayerMatchOptions {
+  matchEpoch: number
   projectId: string | null
   clip: { name: string; path: string } | null
   /** Null until the clip has been probed. */
@@ -65,6 +66,7 @@ const onTrackingComplete = (handler: (scope: AiTrackingEventScope) => void) =>
 
 /** Who is who in the open clip, read a minute at a time when asked for. */
 export function usePlayerMatch({
+  matchEpoch,
   projectId,
   clip,
   durationMs,
@@ -104,6 +106,7 @@ export function usePlayerMatch({
   const key = JSON.stringify([
     clipTime,
     fromMatch,
+    matchEpoch,
     calibrationEpoch,
     trackingEpoch,
   ])
@@ -144,6 +147,7 @@ export function usePlayerMatch({
       })
       const read: Stretch = { result: null, reading }
       void reading.then(result => {
+        if (latest.current.key !== wanted) return
         read.result = result
         setRevision(count => count + 1)
       })
@@ -159,8 +163,11 @@ export function usePlayerMatch({
     return stretch
   }
 
-  const preparePlayerMatchAt = async (timeSec: number, again = false) =>
-    (await stretchAt(timeSec, again)?.reading) ?? null
+  const preparePlayerMatchAt = async (timeSec: number, again = false) => {
+    const wanted = latest.current.key
+    const result = await stretchAt(timeSec, again)?.reading
+    return latest.current.key === wanted ? (result ?? null) : null
+  }
 
   const getPlayerMatchAt = (timeSec: number): PlayerMatch | null => {
     // A new key or a finished read replaces this callback, which draws a paused

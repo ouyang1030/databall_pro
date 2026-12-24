@@ -14,6 +14,8 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 
 import {
+  emitMatchInputsChanged,
+  onMatchInputsChanged,
   emitPlaybackSync,
   onPlaybackSync,
   emitTogglePlayback,
@@ -39,6 +41,23 @@ describe('cross-window-sync', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     listeners.clear()
+  })
+
+  it('passes saved match timing with its project scope', async () => {
+    const change = {
+      kind: 'clock' as const,
+      projectDir: '/p',
+      projectId: 'id',
+      syncOffsetMs: 1250,
+      driftRate: 1.002,
+    }
+    const handler = vi.fn()
+    await onMatchInputsChanged(handler)
+    mockEmit.mockResolvedValueOnce(undefined)
+    emitMatchInputsChanged(change)
+    expect(mockEmit).toHaveBeenCalledWith('cross:match-inputs-changed', change)
+    listeners.get('cross:match-inputs-changed')!({ payload: change })
+    expect(handler).toHaveBeenCalledWith(change)
   })
 
   describe('playback sync', () => {

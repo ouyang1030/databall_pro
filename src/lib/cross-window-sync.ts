@@ -40,6 +40,31 @@ interface AnnotationChangedPayload {
   projectId: string
 }
 
+export type MatchInputsChange = {
+  projectId: string
+  projectDir: string
+} & (
+  | { kind: 'clock'; syncOffsetMs: number; driftRate: number }
+  | { kind: 'dataset' }
+)
+
+const MATCH_INPUTS_EVENT = 'cross:match-inputs-changed'
+
+export function emitMatchInputsChanged(change: MatchInputsChange): void {
+  // A failed notification cannot undo a successful save or import.
+  void emit(MATCH_INPUTS_EVENT, change).catch(error =>
+    logger.warn('Failed to notify Telestration of match changes', { error })
+  )
+}
+
+export function onMatchInputsChanged(
+  handler: (change: MatchInputsChange) => void
+): Promise<UnlistenFn> {
+  return listen<MatchInputsChange>(MATCH_INPUTS_EVENT, event =>
+    handler(event.payload)
+  )
+}
+
 function logEmit(event: string, payload?: unknown): void {
   logger.debug('[cross-sync] emit', { event, payload })
 }
