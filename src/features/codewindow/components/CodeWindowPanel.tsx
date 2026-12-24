@@ -5,7 +5,7 @@ import {
 import { triggerButton } from '../utils/triggerCodeButton'
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
 import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useEffectEvent, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   Lock,
@@ -237,26 +237,27 @@ export function CodeWindowPanel({
     }
   }, [projectDir, embedded])
 
-  // Auto-save on changes (debounced) + notify main window
+  const saveLayout = async (target: CodeWindowLayout | null) => {
+    if (!projectDir) return
+    try {
+      await useCodeWindowStore.getState().saveLayout(projectDir)
+      if (!embedded) emitLayoutChanged({ projectDir })
+    } catch (error) {
+      logger.error('Failed to save layout', { error })
+      setFailedLayout(target)
+      toast.error(t('codeWindow.saveFailed'), {
+        id: 'code-window-save',
+        description: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  const autoSave = useEffectEvent(saveLayout)
   useEffect(() => {
     if (!isDirty || !projectDir) return
-    const timer = setTimeout(async () => {
-      try {
-        await useCodeWindowStore.getState().saveLayout(projectDir)
-        if (!embedded) emitLayoutChanged({ projectDir })
-      } catch (err) {
-        logger.error('Failed to auto-save layout', { error: err })
-        setFailedLayout(layout)
-        // Unsaved edits are lost on close; the user must know.
-        toast.error(t('codeWindow.saveFailed'), {
-          // Every edit tries again; one message is enough.
-          id: 'code-window-save',
-          description: err instanceof Error ? err.message : String(err),
-        })
-      }
-    }, 1000)
+    const timer = setTimeout(() => void autoSave(layout), 1000)
     return () => clearTimeout(timer)
-  }, [isDirty, projectDir, layout, embedded, t])
+  }, [isDirty, projectDir, layout])
 
   // Keyboard shortcuts in Edit Mode: Undo/Redo, Delete, Copy (Cmd+C),
   // Paste (Cmd+V)
@@ -432,14 +433,8 @@ export function CodeWindowPanel({
 
   const replaceLayout = async (target: CodeWindowLayout) => {
     if (!projectDir) return
-    const store = useCodeWindowStore.getState()
-    store.setLayout(target)
-    try {
-      await store.saveLayout(projectDir)
-      emitLayoutChanged({ projectDir })
-    } catch (error) {
-      logger.error('Failed to save layout template', { error })
-    }
+    useCodeWindowStore.getState().setLayout(target)
+    await saveLayout(target)
   }
 
   /** Loads a FIFA template, keeping the user's layout as a backup. */
@@ -842,7 +837,7 @@ export function CodeWindowPanel({
                   {t('codeWindow.alignDropdown', {
                     defaultValue: 'Align / Tidy',
                   })}
-                  <span className="ml-0.5 px-1 bg-amber-500/20 rounded text-[10px]">
+                  <span className="ms-0.5 px-1 bg-amber-500/20 rounded text-[10px]">
                     {selectedButtonIds.length}
                   </span>
                 </Button>

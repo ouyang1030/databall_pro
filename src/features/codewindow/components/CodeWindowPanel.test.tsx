@@ -8,6 +8,7 @@ import {
   waitFor,
 } from '@testing-library/react'
 import { Toaster } from 'sonner'
+import { emitLayoutChanged } from '@/lib/cross-window-sync'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const {
@@ -614,6 +615,30 @@ describe('CodeWindowPanel FIFA templates', () => {
       'fifa-phase'
     )
     expect(codeWindowState.saveLayout).toHaveBeenCalledWith('/proj')
+  })
+
+  it('reports a template write failure immediately', async () => {
+    codeWindowState.saveLayout.mockRejectedValueOnce(new Error('disk full'))
+    const user = userEvent.setup()
+    render(
+      <>
+        <CodeWindowPanel embedded />
+        <Toaster />
+      </>
+    )
+    await user.click(screen.getByText('Template'))
+    await user.click(await screen.findByText('codeWindow.fifa.phaseTemplate'))
+    expect(await screen.findByText('disk full')).toBeInTheDocument()
+    expect(emitLayoutChanged).not.toHaveBeenCalled()
+  })
+
+  it('keeps the embedded template undo step by avoiding a self-reload', async () => {
+    const user = userEvent.setup()
+    render(<CodeWindowPanel embedded />)
+    await user.click(screen.getByText('Template'))
+    await user.click(await screen.findByText('codeWindow.fifa.phaseTemplate'))
+    await waitFor(() => expect(codeWindowState.saveLayout).toHaveBeenCalled())
+    expect(emitLayoutChanged).not.toHaveBeenCalled()
   })
 
   it('offers FIFA templates in a project without FIFA annotations', async () => {
