@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
-import { Check, Columns3, Copy } from 'lucide-react'
+import { Check, Columns3, Copy, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -130,6 +130,12 @@ export function QualifierMatrixWindow() {
       setCopied('failed')
     }
   }
+  const copyLabel =
+    copied === 'ok'
+      ? t('matrix.copied')
+      : copied === 'failed'
+        ? t('matrix.copyFailed')
+        : t('matrix.copy')
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
@@ -204,20 +210,19 @@ export function QualifierMatrixWindow() {
           )}
           <Button
             variant="ghost"
-            size="sm"
-            className="h-6 gap-1 px-2 text-xs"
+            size="icon"
+            className="h-6 w-6"
+            aria-label={copyLabel}
+            title={copyLabel}
             onClick={() => void copy()}
           >
             {copied === 'ok' ? (
               <Check className="h-3 w-3" aria-hidden="true" />
+            ) : copied === 'failed' ? (
+              <X className="h-3 w-3 text-destructive" aria-hidden="true" />
             ) : (
               <Copy className="h-3 w-3" aria-hidden="true" />
             )}
-            {copied === 'ok'
-              ? t('matrix.copied')
-              : copied === 'failed'
-                ? t('matrix.copyFailed')
-                : t('matrix.copy')}
           </Button>
         </div>
       </div>

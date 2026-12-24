@@ -315,7 +315,9 @@ describe('QualifierMatrixWindow', () => {
     const user = userEvent.setup()
     await renderWindow()
     receive(snapshot())
-    await user.click(screen.getByRole('button', { name: 'Copy' }))
+    const copy = screen.getByRole('button', { name: 'Copy' })
+    expect(copy.textContent).toBe('')
+    await user.click(copy)
     expect(writeText).toHaveBeenCalledWith(
       [
         '\tTotal\tOutcome: Won\tOutcome: Lost\tPlayer: 7',
@@ -323,7 +325,7 @@ describe('QualifierMatrixWindow', () => {
         'Total\t3\t2\t0\t1',
       ].join('\n')
     )
-    expect(await screen.findByText('Copied')).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeVisible()
   })
 
   it('asks for a project when the main window has none', async () => {
