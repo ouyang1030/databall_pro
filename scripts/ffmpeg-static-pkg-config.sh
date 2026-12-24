@@ -30,12 +30,13 @@ for argument in "$@"; do
     *)
       read -r -a spec <<<"$argument"
       case "${spec[0]}" in
-        x264|openssl) package="${spec[0]}" ;;
+        x264|openssl|ffnvcodec|vpl) package="${spec[0]}" ;;
         *) continue ;;
       esac
-      if [[ ${#spec[@]} -ge 3 ]]; then
-        constraints+=("${spec[1]} ${spec[2]}")
-      fi
+      # There may be several, as in "ffnvcodec >= 11.1.5.3 ffnvcodec < 12.0".
+      for ((index = 0; index + 2 < ${#spec[@]}; index += 3)); do
+        constraints+=("${spec[index + 1]} ${spec[index + 2]}")
+      done
       ;;
   esac
 done
@@ -58,6 +59,16 @@ case "$package" in
       libdir="$prefix/lib"
     fi
     libs="-L$libdir -lssl -lcrypto -lpthread -ldl"
+    ;;
+  ffnvcodec)
+    prefix="${FFMPEG_NVENC_PREFIX:?FFMPEG_NVENC_PREFIX is required}"
+    version="${FFMPEG_NVENC_VERSION:?FFMPEG_NVENC_VERSION is required}"
+    libs=""
+    ;;
+  vpl)
+    prefix="${FFMPEG_VPL_PREFIX:?FFMPEG_VPL_PREFIX is required}"
+    version="${FFMPEG_VPL_VERSION:?FFMPEG_VPL_VERSION is required}"
+    libs="-L$prefix/lib -lvpl -lole32 -lgdi32 -luuid -lstdc++"
     ;;
   *)
     exit 1

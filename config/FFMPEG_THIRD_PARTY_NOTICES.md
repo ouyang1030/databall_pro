@@ -20,6 +20,13 @@ Databallpro source repository.
 - Linux and Windows only: zlib 1.3.2, statically linked for PNG and container
   support: `zlib-1.3.2.tar.gz`, from the zlib project. macOS uses the zlib
   provided by the operating system.
+- Linux and Windows only: nv-codec-headers 11.1.5.4, the headers for NVIDIA's
+  encoder: `nv-codec-headers-11.1.5.4.tar.gz`, from the FFmpeg project
+- Windows only: libvpl 2.17.0, statically linked for Intel's encoder:
+  `libvpl-2.17.0.tar.gz`, from Intel
+
+The encoders of NVIDIA and Intel themselves are part of their drivers. This
+runtime does not contain them.
 
 The FFmpeg archive signature, public release-signing key, release policy and
 exact build scripts are supplied beside the source archives. Build instructions
@@ -34,6 +41,10 @@ automated by `build-ffmpeg-release.sh`.
   `OpenSSL-LICENSE.txt`.
 - zlib (Linux and Windows only): Zlib license; its `LICENSE` file is included as
   `zlib-LICENSE`.
+- nv-codec-headers (Linux and Windows only): MIT; the notice in the headers is
+  included as `nv-codec-headers-LICENSE`.
+- libvpl (Windows only): MIT; its `LICENSE` file is included as
+  `libvpl-LICENSE`.
 
 This notice covers the separately bundled FFmpeg runtime. Databallpro's own
 license and the notices for its other dependencies remain separate.

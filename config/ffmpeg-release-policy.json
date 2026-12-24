@@ -26,6 +26,20 @@
       "sourceSha256": "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
       "license": "Zlib",
       "hosts": ["linux-x64", "win32-x64"]
+    },
+    "nv-codec-headers": {
+      "version": "11.1.5.4",
+      "sourceUrl": "https://github.com/FFmpeg/nv-codec-headers/releases/download/n11.1.5.4/nv-codec-headers-11.1.5.4.tar.gz",
+      "sourceSha256": "3651b887e2ada1d71b579b3dea22a7fda74e44919cf70dcff79b5b17fadc2078",
+      "license": "MIT",
+      "hosts": ["linux-x64", "win32-x64"]
+    },
+    "libvpl": {
+      "version": "2.17.0",
+      "sourceUrl": "https://github.com/intel/libvpl/archive/refs/tags/v2.17.0.tar.gz",
+      "sourceSha256": "4de3e2faf1e8307fb282e4a43f443191810f6a6b0a484fffa7995ba1c814c6ec",
+      "license": "MIT",
+      "hosts": ["win32-x64"]
     }
   },
   "allowedDynamicDependencies": {
@@ -68,8 +82,26 @@
   "required": {
     "encoders": ["libx264", "aac", "png"],
     "decoders": ["h264"],
-    "filters": ["scale", "overlay", "showinfo"],
+    "filters": [
+      "aresample",
+      "asetpts",
+      "format",
+      "fps",
+      "overlay",
+      "scale",
+      "select",
+      "setparams",
+      "setpts",
+      "setsar",
+      "showinfo",
+      "tpad"
+    ],
     "muxers": ["mp4", "hls", "tee"],
     "protocols": ["file", "pipe", "http", "https", "tcp"]
+  },
+  "hardwareEncoders": {
+    "darwin-arm64": ["h264_videotoolbox"],
+    "win32-x64": ["h264_nvenc", "h264_qsv"],
+    "linux-x64": ["h264_nvenc"]
   }
 }

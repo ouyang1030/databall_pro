@@ -281,3 +281,14 @@ jobs:
             ${{ runner.temp }}/ffmpeg-artifact/sources/zlib-*.tar.gz
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload the sources for hardware encoding
+        if: matrix.host == 'win32-x64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ffmpeg-hardware-encoder-sources
+          path: |
+            ${{ runner.temp }}/ffmpeg-artifact/sources/nv-codec-headers-*.tar.gz
+            ${{ runner.temp }}/ffmpeg-artifact/sources/libvpl-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14

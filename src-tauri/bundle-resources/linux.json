@@ -11,6 +11,7 @@
       "resources/bin/licenses/x264-COPYING",
       "resources/bin/licenses/THIRD_PARTY_NOTICES.md",
       "resources/bin/licenses/zlib-LICENSE",
+      "resources/bin/licenses/nv-codec-headers-LICENSE",
       "resources/bin/licenses/OpenSSL-LICENSE.txt"
     ]
   }

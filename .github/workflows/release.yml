@@ -402,6 +402,12 @@ jobs:
           name: ffmpeg-linux-tls-sources
           path: ${{ runner.temp }}/ffmpeg-sources
 
+      - name: Download the sources for hardware encoding
+        uses: actions/download-artifact@v7
+        with:
+          name: ffmpeg-hardware-encoder-sources
+          path: ${{ runner.temp }}/ffmpeg-sources
+
       - name: Attach corresponding sources and publish draft
         env:
           GH_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}

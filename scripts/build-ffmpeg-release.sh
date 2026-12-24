@@ -46,6 +46,12 @@ openssl_sha="$(policy_value dependencies.openssl.sourceSha256)"
 zlib_version="$(policy_value dependencies.zlib.version)"
 zlib_url="$(policy_value dependencies.zlib.sourceUrl)"
 zlib_sha="$(policy_value dependencies.zlib.sourceSha256)"
+nvenc_version="$(policy_value dependencies.nv-codec-headers.version)"
+nvenc_url="$(policy_value dependencies.nv-codec-headers.sourceUrl)"
+nvenc_sha="$(policy_value dependencies.nv-codec-headers.sourceSha256)"
+vpl_version="$(policy_value dependencies.libvpl.version)"
+vpl_url="$(policy_value dependencies.libvpl.sourceUrl)"
+vpl_sha="$(policy_value dependencies.libvpl.sourceSha256)"
 macos_minimum="$(node -e "console.log(require(process.argv[1]).bundle.macOS.minimumSystemVersion)" "$repo_root/src-tauri/tauri.conf.json")"
 
 case "$host" in
@@ -211,6 +217,46 @@ if [[ "$host" == "linux-x64" || "$host" == "win32-x64" ]]; then
   cp "$zlib_source/LICENSE" "$license_dir/zlib-LICENSE"
 fi
 
+# NVENC itself is in the NVIDIA driver, which FFmpeg opens when it encodes; only
+# headers are needed here. Their version sets the oldest driver that works, so
+# this is the oldest one that FFmpeg accepts.
+nvenc_prefix=""
+if [[ "$host" == "linux-x64" || "$host" == "win32-x64" ]]; then
+  nvenc_archive="$build_root/downloads/nv-codec-headers-$nvenc_version.tar.gz"
+  nvenc_source="$build_root/src/nv-codec-headers"
+  nvenc_prefix="$build_root/prefix/nv-codec-headers"
+  download_verified "$nvenc_url" "$nvenc_archive" "$nvenc_sha"
+  mkdir -p "$nvenc_source" "$nvenc_prefix/include"
+  tar -xf "$nvenc_archive" --strip-components=1 -C "$nvenc_source"
+  cp -R "$nvenc_source/include/ffnvcodec" "$nvenc_prefix/include/"
+  cp "$nvenc_archive" "$source_artifact_dir/"
+  # The licence is only at the top of the headers.
+  sed '/\*\//q' "$nvenc_source/include/ffnvcodec/nvEncodeAPI.h" \
+    >"$license_dir/nv-codec-headers-LICENSE"
+fi
+
+# Quick Sync is in the Intel driver; this library finds it. On Linux it would
+# need libva as well, which is not on every computer, and FFmpeg would then not
+# start at all.
+vpl_prefix=""
+if [[ "$host" == "win32-x64" ]]; then
+  vpl_archive="$build_root/downloads/libvpl-$vpl_version.tar.gz"
+  vpl_source="$build_root/src/libvpl"
+  vpl_prefix="$build_root/prefix/libvpl"
+  download_verified "$vpl_url" "$vpl_archive" "$vpl_sha"
+  mkdir -p "$vpl_source" "$vpl_prefix/include" "$vpl_prefix/lib"
+  tar -xf "$vpl_archive" --strip-components=1 -C "$vpl_source"
+  # The files and the definitions are those of its CMakeLists.txt.
+  pushd "$vpl_source/libvpl" >/dev/null
+  g++ -O2 -DMFX_DEPRECATED_OFF -DONEVPL_EXPERIMENTAL -I. -I../api \
+    -c src/*.cpp src/mfx_config_interface/*.cpp src/windows/*.cpp
+  ar rcs "$vpl_prefix/lib/libvpl.a" ./*.o
+  popd >/dev/null
+  cp "$vpl_source"/api/vpl/*.h "$vpl_prefix/include/"
+  cp "$vpl_archive" "$source_artifact_dir/"
+  cp "$vpl_source/LICENSE" "$license_dir/libvpl-LICENSE"
+fi
+
 openssl_prefix=""
 if [[ "$host" == "linux-x64" ]]; then
   openssl_archive="$build_root/downloads/openssl-$openssl_version.tar.gz"
@@ -265,6 +311,9 @@ elif [[ "$host" == "win32-x64" ]]; then
     --target-os=mingw32
     --enable-schannel
     --enable-indev=dshow
+    --enable-ffnvcodec
+    --enable-nvenc
+    --enable-libvpl
     # -static-libgcc alone still leaves libwinpthread-1.dll, which x264 pulls in
     # from the MSYS2 winpthreads it detects. Windows system DLLs are linked
     # through import libraries and are unaffected by -static.
@@ -275,6 +324,8 @@ else
     --arch=x86_64
     --enable-openssl
     --enable-indev=v4l2
+    --enable-ffnvcodec
+    --enable-nvenc
     "--extra-cflags=-I$x264_prefix/include -I$openssl_prefix/include"
     "--extra-ldflags=-L$x264_prefix/lib -L$openssl_prefix/lib64 -L$openssl_prefix/lib"
   )
@@ -298,6 +349,10 @@ pushd "$ffmpeg_source" >/dev/null
 FFMPEG_X264_PREFIX="$x264_prefix" \
 FFMPEG_OPENSSL_PREFIX="$openssl_prefix" \
 FFMPEG_OPENSSL_VERSION="$openssl_version" \
+FFMPEG_NVENC_PREFIX="$nvenc_prefix" \
+FFMPEG_NVENC_VERSION="$nvenc_version" \
+FFMPEG_VPL_PREFIX="$vpl_prefix" \
+FFMPEG_VPL_VERSION="$vpl_version" \
 FFMPEG_RELEASE_HOST="$host" \
   ./configure "${ffmpeg_options[@]}"
 # fftools/Makefile names the program %$(PROGSSUF)$(EXESUF), so the only make

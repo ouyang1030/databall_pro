@@ -10,7 +10,9 @@
       "resources/bin/licenses/FFmpeg-COPYING.GPLv3",
       "resources/bin/licenses/x264-COPYING",
       "resources/bin/licenses/THIRD_PARTY_NOTICES.md",
-      "resources/bin/licenses/zlib-LICENSE"
+      "resources/bin/licenses/zlib-LICENSE",
+      "resources/bin/licenses/nv-codec-headers-LICENSE",
+      "resources/bin/licenses/libvpl-LICENSE"
     ]
   }
 }

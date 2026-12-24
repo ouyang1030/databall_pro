@@ -126,8 +126,9 @@ fn ordered_kinds(platform: PlatformFamily) -> &'static [EncoderKind] {
             EncoderKind::X264,
         ],
         // NVENC accepts software frames. QSV commonly accepts NV12 system
-        // frames. VAAPI is intentionally excluded until device selection and
-        // hwupload are implemented and benchmarked.
+        // frames, but our own FFmpeg leaves it out here: it would need libva.
+        // VAAPI is intentionally excluded until device selection and hwupload
+        // are implemented and benchmarked.
         PlatformFamily::Linux => &[EncoderKind::Nvenc, EncoderKind::Qsv, EncoderKind::X264],
     }
 }
@@ -168,9 +169,12 @@ fn offline_job_supports_kind(job: OfflineEncodeJob, kind: EncoderKind) -> bool {
     }
 }
 
+/// A capture cannot be repeated, so it only uses the encoders that were tried with a camera. The
+/// other jobs check their result and start again with the next encoder.
 fn live_candidates_for(runtime: &FfmpegRuntime, platform: PlatformFamily) -> Vec<EncoderCandidate> {
     eligible_kinds(&runtime.capabilities.encoders, platform)
         .into_iter()
+        .filter(|kind| matches!(kind, EncoderKind::VideoToolbox | EncoderKind::X264))
         .map(|kind| EncoderCandidate {
             kind,
             args: live_args(kind),
@@ -486,6 +490,32 @@ mod tests {
                     .collect::<Vec<_>>(),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn a_capture_uses_only_encoders_that_were_tried_with_a_camera() {
+        let all = runtime(&[
+            "h264_videotoolbox",
+            "h264_nvenc",
+            "h264_amf",
+            "h264_qsv",
+            "h264_mf",
+            "libx264",
+        ]);
+        for (platform, expected) in [
+            (
+                PlatformFamily::MacOs,
+                vec![EncoderKind::VideoToolbox, EncoderKind::X264],
+            ),
+            (PlatformFamily::Windows, vec![EncoderKind::X264]),
+            (PlatformFamily::Linux, vec![EncoderKind::X264]),
+        ] {
+            let kinds: Vec<_> = live_candidates_for(&all, platform)
+                .iter()
+                .map(|candidate| candidate.kind)
+                .collect();
+            assert_eq!(kinds, expected);
         }
     }
 

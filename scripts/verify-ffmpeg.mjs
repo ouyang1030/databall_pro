@@ -29,7 +29,8 @@ const ffmpegPath = resolve(configuredPath)
 function execute(command, args, options = {}) {
   return execFileSync(command, args, {
     encoding: 'utf8',
-    maxBuffer: 4 * 1024 * 1024,
+    // objdump lists every function of the Windows binary: more than 4 MB.
+    maxBuffer: 64 * 1024 * 1024,
     timeout: 15_000,
     stdio: ['ignore', 'pipe', 'pipe'],
     ...options,
@@ -239,7 +240,11 @@ if (
     `macOS deployment target ${macosDeployment.minimum ?? 'unknown'} exceeds application minimum ${applicationMinimumMacos}`
   )
 }
-for (const [kind, required] of Object.entries(policy.required)) {
+const requirements = [
+  ...Object.entries(policy.required),
+  ['encoders', policy.hardwareEncoders[host] ?? []],
+]
+for (const [kind, required] of requirements) {
   for (const name of required) {
     if (!available[kind].has(name)) failures.push(`missing ${kind}: ${name}`)
   }

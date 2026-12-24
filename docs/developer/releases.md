@@ -30,8 +30,9 @@ The tag starts `release.yml`:
    with it.
 2. Build the installers, and sign them if the certificates are there.
 3. Put everything into a draft in the public repository.
-4. Attach the sources of FFmpeg, x264, OpenSSL and zlib, the notices, the release policy and
-   the build scripts, and publish the draft. This happens only if every system succeeded.
+4. Attach the sources of FFmpeg and of everything built into it, the notices, the release
+   policy and the build scripts, and publish the draft. This happens only if every system
+   succeeded.
 
 Installed apps then find the update when the user chooses **Check for Updates...**. The app
 never looks by itself.

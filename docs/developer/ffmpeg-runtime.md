@@ -96,8 +96,11 @@ When you start FFmpeg:
 | Windows | NVENC, AMF, QSV, Media Foundation, libx264 |
 | Linux   | NVENC, QSV, libx264                        |
 
-The FFmpeg we ship has only VideoToolbox and libx264, so Windows and Linux use libx264. The
-others count when an FFmpeg that has them is in use.
+The FFmpeg we ship has VideoToolbox on macOS, NVENC (NVIDIA) and QSV (Intel) on Windows,
+NVENC on Linux, and libx264 everywhere. The others count when an FFmpeg that has them is in
+use. NVENC and QSV themselves are in the graphics driver: without the card or the driver they
+fail at once, and the next encoder is tried. NVENC needs driver 471.41 on Windows and
+470.57.02 on Linux, or newer.
 
 What happens when an encoder fails depends on the job:
 
@@ -106,9 +109,10 @@ What happens when an encoder fails depends on the job:
 - **Drawings in the video.** The pictures are sent one by one and not kept, so the first one
   is used to try the encoders. After that the choice is fixed, and a failure ends the
   export.
-- **Capture from a camera** accepts an encoder once the first one-second segment is ready.
-  Before the next try, FFmpeg is ended, the camera released and the unfinished files
-  deleted. A running capture never changes its encoder.
+- **Capture from a camera** uses only VideoToolbox and libx264, because a capture cannot be
+  repeated and the others were never tried with a camera. It accepts an encoder once the first
+  one-second segment is ready. Before the next try, FFmpeg is ended, the camera released and
+  the unfinished files deleted. A running capture never changes its encoder.
 - **Capture from a network** copies the picture as it is.
 
 ## Live capture
@@ -131,8 +135,9 @@ On Linux, sound is recorded only if FFmpeg knows PulseAudio. Ours does not.
 
 ## The FFmpeg we ship
 
-`config/ffmpeg-release-policy.json` fixes the version, the sources of FFmpeg, x264, OpenSSL
-and zlib with their hashes, and the libraries that may stay dynamic. The workflow
+`config/ffmpeg-release-policy.json` fixes the version, the sources of FFmpeg and of
+everything built into it with their hashes, the parts that must be in the result, and the
+libraries that may stay dynamic. The workflow
 `build-ffmpeg.yml` builds it on macOS arm64, Windows x64 and Linux x64 with
 `scripts/build-ffmpeg-release.sh`. It checks the signature against the key in
 `config/ffmpeg-devel.asc`, checks the result, and runs the tests with it. Everything apart
