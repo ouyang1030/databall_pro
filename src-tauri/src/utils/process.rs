@@ -128,7 +128,7 @@ fn spawn_on_lasting_thread(command: Command) -> io::Result<Child> {
 /// Only the children passed here join the job. The host itself must not: a
 /// job is inherited by every process it spawns, and the updater's installer
 /// and anything the opener launches would then be killed when the app exits.
-fn tie_child_to_host(child: &Child) {
+pub(crate) fn tie_child_to_host(child: &Child) {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;

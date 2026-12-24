@@ -5,8 +5,12 @@
 //! the project changes: the cuts live in a folder of their own that is gone
 //! when the export ends, not in the project's `clips/`.
 
+mod jobs;
+
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+
+use jobs::Job;
+pub use jobs::VideoExports;
 
 use serde::{Deserialize, Serialize};
 use specta::{specta, Type};
@@ -36,26 +40,15 @@ struct VideoExportProgress<'a> {
     total: usize,
 }
 
-/// The export that was asked to stop.
-#[derive(Default)]
-pub struct VideoExportStop(Mutex<Option<String>>);
-
-impl VideoExportStop {
-    fn stops(&self, job_id: &str) -> bool {
-        self.0
-            .lock()
-            .is_ok_and(|stopped| stopped.as_deref() == Some(job_id))
-    }
-}
-
 /// Stop the export once the range it is cutting is done.
 #[tauri::command]
 #[specta]
-pub fn stop_video_export(stop: tauri::State<'_, VideoExportStop>, job_id: String) -> AppResult<()> {
-    *stop
-        .0
-        .lock()
-        .map_err(|_| AppError::Internal("Video export state lock poisoned".into()))? = Some(job_id);
+pub fn stop_video_export(
+    window: tauri::Window,
+    exports: tauri::State<'_, VideoExports>,
+    job_id: String,
+) -> AppResult<()> {
+    exports.stop(window.label(), &job_id);
     Ok(())
 }
 
@@ -67,20 +60,25 @@ pub fn stop_video_export(stop: tauri::State<'_, VideoExportStop>, job_id: String
 #[specta]
 pub async fn export_video_ranges(
     app: tauri::AppHandle,
+    window: tauri::Window,
     job_id: String,
     video_path: String,
     output_path: String,
     ranges: Vec<VideoRange>,
 ) -> AppResult<Vec<u32>> {
+    let registration = app.state::<VideoExports>().start(window.label(), &job_id)?;
+    if app.get_webview_window(window.label()).is_none() {
+        return Err(AppError::Cancelled("Video export window was closed".into()));
+    }
     super::blocking::run(app, move |app| {
-        let stop = app.state::<VideoExportStop>();
+        registration.job.check()?;
         export_ranges(
             &get_ffmpeg_path()?,
             &validate_path(&video_path)?,
             &validate_parent_path(&output_path)?,
             &ranges,
             &offline_encoder_candidates(OfflineEncodeJob::Trim)?,
-            || stop.stops(&job_id),
+            &registration.job,
             |done| {
                 let progress = VideoExportProgress {
                     job_id: &job_id,
@@ -122,7 +120,7 @@ fn export_ranges(
     output: &Path,
     ranges: &[VideoRange],
     encoders: &[EncoderCandidate],
-    stopped: impl Fn() -> bool,
+    job: &Job,
     progress: impl FnMut(usize),
 ) -> AppResult<Vec<u32>> {
     let is_valid = |range: &VideoRange| range.start_s >= 0.0 && range.end_s > range.start_s;
@@ -137,8 +135,10 @@ fn export_ranges(
         ));
     }
 
-    let source = crate::inference::video::probe(ffmpeg, video)
-        .map_err(|error| AppError::Internal(error.to_string()))?;
+    job.check()?;
+    let source = crate::inference::video::probe_with(ffmpeg, video, |cmd| job.output(cmd));
+    job.check()?;
+    let source = source.map_err(|error| AppError::Internal(error.to_string()))?;
     let source_s = Some(source.duration_s).filter(|seconds| *seconds > 0.0);
     let dir = WorkDir::new()?;
     let part = |index: usize| dir.0.join(format!("{index}.mp4"));
@@ -151,10 +151,10 @@ fn export_ranges(
                     ffmpeg,
                     video,
                     &part(index),
-                    start_s,
-                    duration,
+                    (start_s, duration),
                     source.hdr_to_bt709.as_deref(),
                     &encoders[encoder],
+                    |cmd| job.output(cmd),
                 )
             })
             .inspect_err(|error| {
@@ -165,10 +165,16 @@ fn export_ranges(
             })
             .is_ok()
     };
-    let failed = cut_all(ranges.len(), encoders.len(), cut, &stopped, progress)?;
+    let failed = cut_all(
+        ranges.len(),
+        encoders.len(),
+        cut,
+        || job.stopped(),
+        progress,
+    )?;
     if failed.is_empty() {
         let parts: Vec<PathBuf> = (0..ranges.len()).map(part).collect();
-        join(ffmpeg, &parts, &dir.0.join("parts.txt"), output)?;
+        join(ffmpeg, &parts, &dir.0.join("parts.txt"), output, job)?;
         log::info!("Exported {} ranges to {}", parts.len(), output.display());
     }
     Ok(failed)
@@ -212,9 +218,18 @@ fn cut_all(
     Ok(failed)
 }
 
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Join `parts` into `output` without encoding them again. What was at
 /// `output` stays until the new file is complete.
-fn join(ffmpeg: &Path, parts: &[PathBuf], list: &Path, output: &Path) -> AppResult<()> {
+fn join(ffmpeg: &Path, parts: &[PathBuf], list: &Path, output: &Path, job: &Job) -> AppResult<()> {
+    job.check()?;
     // The concat demuxer reads a backslash as an escape, so Windows paths
     // need forward slashes.
     let lines: String = parts
@@ -229,17 +244,19 @@ fn join(ffmpeg: &Path, parts: &[PathBuf], list: &Path, output: &Path) -> AppResu
     std::fs::write(list, lines)
         .map_err(|error| AppError::Internal(format!("Failed to list the cuts: {error}")))?;
 
-    let staged = crate::utils::fs::temporary_sibling(output);
-    let result = crate::utils::process::tied_command(ffmpeg)
-        .args(["-hide_banner", "-nostats", "-y"])
-        .args(["-f", "concat", "-safe", "0", "-i"])
-        .arg(list)
-        .args(["-c", "copy", "-movflags", "+faststart"])
-        .arg(&staged)
-        .output();
+    let staged = Staged(crate::utils::fs::temporary_sibling(output));
+    let result = job.output(
+        crate::utils::process::tied_command(ffmpeg)
+            .args(["-hide_banner", "-nostats", "-y"])
+            .args(["-f", "concat", "-safe", "0", "-i"])
+            .arg(list)
+            .args(["-c", "copy", "-movflags", "+faststart"])
+            .arg(&staged.0),
+    );
+    job.check()?;
     let failure = match result {
         Ok(run) if run.status.success() => {
-            return crate::utils::fs::replace(&staged, output);
+            return job.publish(&staged.0, output);
         }
         Ok(run) => String::from_utf8_lossy(&run.stderr)
             .lines()
@@ -248,7 +265,6 @@ fn join(ffmpeg: &Path, parts: &[PathBuf], list: &Path, output: &Path) -> AppResu
             .to_string(),
         Err(error) => error.to_string(),
     };
-    let _ = std::fs::remove_file(&staged);
     Err(AppError::Internal(format!(
         "Joining the cuts failed: {failure}"
     )))
@@ -265,7 +281,7 @@ mod tests {
     const SIDE: usize = 64;
     const FPS: usize = 25;
 
-    fn encoder(codec: &str) -> EncoderCandidate {
+    pub(super) fn encoder(codec: &str) -> EncoderCandidate {
         EncoderCandidate {
             kind: EncoderKind::X264,
             args: ["-c:v", codec, "-preset", "ultrafast"]
@@ -331,7 +347,7 @@ mod tests {
             // White, black, and white past the end of the video.
             &[range(1.2, 1.6), range(0.2, 0.4), range(1.8, 9.0)],
             &[encoder("no-such-encoder"), encoder("libx264")],
-            || false,
+            &Job::default(),
             |done| steps.borrow_mut().push(done),
         )
         .unwrap();
@@ -359,7 +375,7 @@ mod tests {
             &output,
             &[range(start(FPS - 1), start(FPS + 1))],
             &[encoder("libx264")],
-            || false,
+            &Job::default(),
             |_| {},
         )
         .unwrap();
@@ -381,7 +397,7 @@ mod tests {
             &output,
             &[range(0.0, 0.08), range(0.12, 0.2)],
             &[encoder("libx264")],
-            || false,
+            &Job::default(),
             |_| {},
         );
         assert!(failed.unwrap().is_empty());
@@ -397,13 +413,17 @@ mod tests {
         std::fs::write(&output, b"old").unwrap();
 
         let export = |ranges: &[VideoRange], stopped: bool| {
+            let job = Job::default();
+            if stopped {
+                job.stop_after_range();
+            }
             export_ranges(
                 &ffmpeg,
                 &source,
                 &output,
                 ranges,
                 &[encoder("libx264")],
-                || stopped,
+                &job,
                 |_| {},
             )
         };
@@ -440,7 +460,7 @@ mod tests {
             &source,
             &[range(0.0, 1.0)],
             &[encoder("libx264")],
-            || false,
+            &Job::default(),
             |_| {},
         );
         assert!(matches!(result, Err(AppError::Validation(_))));
@@ -514,13 +534,111 @@ mod tests {
         assert!(matches!(result, Err(AppError::Cancelled(_))));
         assert_eq!(cuts.get(), 2);
     }
+}
+
+#[cfg(all(test, unix))]
+mod cancellation_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    // Pause a real process after writing a partial file. exec keeps its PID
+    // and stderr pipe, so failing to kill it would block the worker for 10s.
+    fn interrupt(joining: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("ffmpeg");
+        let ready = script.with_extension("ready");
+        let output = dir.path().join("out.mp4");
+        std::fs::write(&output, b"old").unwrap();
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+for last do :; done
+printf 'partial' > "$last"
+printf '%s\n' "$last" >> "$0.started"
+touch "$0.ready"
+exec sleep 10
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let exports = VideoExports::default();
+        let registration = exports.start("main", "test").unwrap();
+        let script_path = script.clone();
+        let dest = output.clone();
+        let work = WorkDir::new().unwrap();
+        let work_path = work.0.clone();
+        let worker = thread::spawn(move || {
+            let part = work.0.join("0.mp4");
+            if joining {
+                join(
+                    &script_path,
+                    &[part],
+                    &work.0.join("parts.txt"),
+                    &dest,
+                    &registration.job,
+                )
+            } else {
+                cut_all(
+                    2,
+                    2,
+                    |_, _| {
+                        run_trim_attempt(
+                            &script_path,
+                            Path::new("source.mp4"),
+                            &part,
+                            (0.0, 1.0),
+                            None,
+                            &super::tests::encoder("libx264"),
+                            |cmd| registration.job.output(cmd),
+                        )
+                        .is_ok()
+                    },
+                    || registration.job.stopped(),
+                    |_| {},
+                )
+                .map(|_| ())
+            }
+        });
+        let start = Instant::now();
+        while !ready.exists() && !worker.is_finished() && start.elapsed() < Duration::from_secs(5) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let started = ready.exists();
+        let before_stop = Instant::now();
+        exports.stop("main", "test");
+        if joining {
+            exports.shutdown();
+            exports.abort_for_window("main");
+        } else {
+            exports.abort_for_window("main");
+        }
+        assert!(matches!(
+            worker.join().unwrap(),
+            Err(AppError::Cancelled(_))
+        ));
+        assert!(started);
+        assert!(before_stop.elapsed() < Duration::from_secs(3));
+        assert!(!work_path.exists());
+        let attempts = std::fs::read_to_string(script.with_extension("started")).unwrap();
+        assert_eq!(attempts.lines().count(), 1);
+        assert!(!Path::new(attempts.trim()).exists());
+        assert_eq!(std::fs::read(&output).unwrap(), b"old");
+        if !joining {
+            assert!(exports.start("main", "test").is_ok());
+        }
+        exports.shutdown();
+        assert!(exports.start("main", "new").is_err());
+    }
 
     #[test]
-    fn only_the_export_asked_to_stop_stops() {
-        let stop = VideoExportStop::default();
-        assert!(!stop.stops("a"));
-        *stop.0.lock().unwrap() = Some("a".into());
-        assert!(stop.stops("a"));
-        assert!(!stop.stops("b"));
+    fn destroying_owner_reaps_cut_and_prevents_fallback() {
+        interrupt(false);
+    }
+
+    #[test]
+    fn exiting_during_join_reaps_child_and_removes_partial_output() {
+        interrupt(true);
     }
 }

@@ -42,14 +42,21 @@ pub struct VideoProbe {
 /// metadata. (ffprobe isn't bundled with the app; ffmpeg prints the same
 /// stream line.)
 pub fn probe(ffmpeg: &Path, video_path: &Path) -> InferenceResult<VideoProbe> {
-    let output = crate::utils::process::tied_command(ffmpeg)
+    probe_with(ffmpeg, video_path, Command::output)
+}
+
+pub(crate) fn probe_with(
+    ffmpeg: &Path,
+    video_path: &Path,
+    run: impl FnOnce(&mut Command) -> std::io::Result<std::process::Output>,
+) -> InferenceResult<VideoProbe> {
+    let output = run(crate::utils::process::tied_command(ffmpeg)
         .args(["-hide_banner", "-i"])
         .arg(video_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| InferenceError::Video(format!("failed to spawn ffmpeg probe: {e}")))?;
+        .stderr(Stdio::piped()))
+    .map_err(|e| InferenceError::Video(format!("failed to spawn ffmpeg probe: {e}")))?;
     // `ffmpeg -i` with no output exits non-zero by design; only the parsed
     // stderr matters.
     let stderr = String::from_utf8_lossy(&output.stderr);

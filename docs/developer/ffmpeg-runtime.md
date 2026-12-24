@@ -56,16 +56,28 @@ FFmpeg prints its input address in errors, so its output is
 
 **No FFmpeg may outlive the app.** It would hold the camera and go on writing.
 
-A capture is asked to finish: `SIGTERM`, or `q` on Windows. FFmpeg then writes the index of
+A capture is asked to finish with `SIGTERM`, or `q` on Windows. FFmpeg then writes the index of
 the MP4 (`moov`) and closes the file. After 10 to 12 seconds it is killed and the file is
-repaired. Never send `SIGKILL` first: it leaves a file that no player opens.
+repaired. Never send a capture `SIGKILL` first as it leaves a file that no player opens.
 
-| The app ends by                          | FFmpeg is stopped in                                                              |
-| ---------------------------------------- | --------------------------------------------------------------------------------- |
-| Closing the project or the main window   | `stop_capture_session`, `force_stop`                                              |
-| Quitting                                 | `RunEvent::ExitRequested` in `lib.rs`                                             |
-| `Cmd + Q` on macOS, which skips that     | A change in our copy of `tao`, and an `atexit` hook, for capture and preview only |
-| An update on Windows, which skips it too | `AboutDialog`, before the installer starts, for the capture only                  |
+| The app ends by                          | FFmpeg is stopped in                                             |
+| ---------------------------------------- | ---------------------------------------------------------------- |
+| Closing the project or the main window   | `stop_capture_session`, `force_stop`                             |
+| Quitting                                 | `RunEvent::ExitRequested` in `lib.rs`                            |
+| `Cmd + Q` on macOS, which skips that     | Our copy of `tao` signals capture, preview and range exports     |
+| An update on Windows, which skips it too | `AboutDialog`, before the installer starts, for the capture only |
+
+Range exports register the caller's window label and job ID before entering the blocking
+pool. Stop finishes the current cut. Window destruction cancels only that window's jobs,
+so reopening the main window on macOS can start new exports. `ExitRequested` and `Exit`
+cancel all jobs and close registration. On Cmd+Q the macOS delegate sets an atomic flag.
+Both quit paths allow up to about a second for cleanup.
+
+Each worker drains stderr and checks for forced cancellation during probes, cuts, validation
+and concatenation. It kills and waits for its own child, then removes the working directory
+and partial output. Publication holds the job's stop lock across the final check and rename.
+A crash can leave a hidden temporary sibling beside the destination. The startup scratch
+sweep covers abandoned cut directories, but does not scan user folders for partial files.
 
 If the app crashes, none of this runs:
 

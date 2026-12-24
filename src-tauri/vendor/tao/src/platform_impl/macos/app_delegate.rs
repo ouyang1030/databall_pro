@@ -150,6 +150,8 @@ extern "C" fn did_finish_launching(this: &Object, _: Sel, _: id) {
 extern "C" {
   static DBP_FFMPEG_PID: std::sync::atomic::AtomicI32;
   static DBP_PREVIEW_PID: std::sync::atomic::AtomicI32;
+  static DBP_EXPORT_SHUTDOWN: std::sync::atomic::AtomicBool;
+  static DBP_EXPORT_WORKERS: std::sync::atomic::AtomicUsize;
 }
 
 extern "C" fn application_will_terminate(_: &Object, _: Sel, _: id) {
@@ -176,6 +178,16 @@ extern "C" fn application_will_terminate(_: &Object, _: Sel, _: id) {
       if pid > 0 {
         libc::kill(pid, libc::SIGTERM);
       }
+    }
+
+    // Range exports own disposable files. Let their workers kill and reap
+    // the children and unlink partial results without calling into AppKit.
+    DBP_EXPORT_SHUTDOWN.store(true, Ordering::SeqCst);
+    for _ in 0..100 {
+      if DBP_EXPORT_WORKERS.load(Ordering::SeqCst) == 0 {
+        break;
+      }
+      libc::usleep(10_000);
     }
   }
 

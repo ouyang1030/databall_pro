@@ -63,6 +63,9 @@ fn watch_main_window(window: &tauri::WebviewWindow) {
             return;
         }
         log::info!("Main window destroyed; performing clean shutdown");
+        app_handle
+            .state::<commands::video_export::VideoExports>()
+            .abort_for_window("main");
 
         #[cfg(target_os = "macos")]
         {
@@ -254,7 +257,7 @@ pub fn run() {
         .manage(commands::live::LiveStreamManager::new())
         .manage(commands::live::LivePreviewManager::new())
         .manage(commands::burn_in::BurnInExportManager::default())
-        .manage(commands::video_export::VideoExportStop::default())
+        .manage(commands::video_export::VideoExports::default())
         .manage(sidecar::SidecarManager::new())
         .setup(|app| {
             log::info!("Application starting up");
@@ -368,6 +371,9 @@ pub fn run() {
                 event: tauri::WindowEvent::Destroyed,
                 ..
             } => {
+                app_handle
+                    .state::<commands::video_export::VideoExports>()
+                    .abort_for_window(&label);
                 if let Some(burn_in) =
                     app_handle.try_state::<commands::burn_in::BurnInExportManager>()
                 {
@@ -385,6 +391,9 @@ pub fn run() {
             }
             tauri::RunEvent::ExitRequested { api, .. } => {
                 log::info!("Exit requested, performing clean shutdown...");
+                app_handle
+                    .state::<commands::video_export::VideoExports>()
+                    .shutdown();
 
                 // Stop any running live capture and network preview
                 commands::live::stop_all_live_pipelines(app_handle);
@@ -412,6 +421,9 @@ pub fn run() {
                 let _ = api;
             }
             tauri::RunEvent::Exit => {
+                app_handle
+                    .state::<commands::video_export::VideoExports>()
+                    .shutdown();
                 if let Some(burn_in) =
                     app_handle.try_state::<commands::burn_in::BurnInExportManager>()
                 {

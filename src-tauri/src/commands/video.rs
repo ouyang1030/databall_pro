@@ -147,10 +147,10 @@ fn trim_video_inner(
                 &ffmpeg,
                 &input_canonical,
                 &temp_output,
-                start_time,
-                duration,
+                (start_time, duration),
                 hdr_to_bt709.as_deref(),
                 candidate,
+                std::process::Command::output,
             ) {
                 Ok(()) => {
                     crate::utils::fs::replace(&temp_output, &output_path)?;
@@ -225,10 +225,10 @@ pub(super) fn run_trim_attempt(
     ffmpeg: &Path,
     input_path: &Path,
     temp_output: &Path,
-    start_time: f64,
-    duration: f64,
+    (start_time, duration): (f64, f64),
     filter: Option<&str>,
     candidate: &EncoderCandidate,
+    run: impl Fn(&mut std::process::Command) -> std::io::Result<std::process::Output>,
 ) -> Result<(), String> {
     let mut command = crate::utils::process::tied_command(ffmpeg);
     command
@@ -253,9 +253,7 @@ pub(super) fn run_trim_attempt(
             "+faststart",
         ])
         .arg(temp_output);
-    let output = command
-        .output()
-        .map_err(|error| format!("failed to execute FFmpeg: {error}"))?;
+    let output = run(&mut command).map_err(|error| format!("failed to execute FFmpeg: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!(
@@ -265,7 +263,7 @@ pub(super) fn run_trim_attempt(
         ));
     }
 
-    let probe = crate::inference::video::probe(ffmpeg, temp_output)
+    let probe = crate::inference::video::probe_with(ffmpeg, temp_output, &run)
         .map_err(|error| format!("trim output validation failed: {error}"))?;
     if probe.duration_s > 0.0 {
         let tolerance = (duration * 0.02).max(0.5);
@@ -277,12 +275,11 @@ pub(super) fn run_trim_attempt(
         }
     }
 
-    let decode = crate::utils::process::tied_command(ffmpeg)
+    let decode = run(crate::utils::process::tied_command(ffmpeg)
         .args(["-hide_banner", "-v", "error", "-i"])
         .arg(temp_output)
-        .args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"])
-        .output()
-        .map_err(|error| format!("failed to validate first frame: {error}"))?;
+        .args(["-map", "0:v:0", "-frames:v", "1", "-f", "null", "-"]))
+    .map_err(|error| format!("failed to validate first frame: {error}"))?;
     if !decode.status.success() {
         let stderr = String::from_utf8_lossy(&decode.stderr);
         return Err(format!(
@@ -446,10 +443,10 @@ fn auto_clip_annotation_inner(
                 &ffmpeg,
                 &video_canonical,
                 &temp_output,
-                start_time,
-                duration,
+                (start_time, duration),
                 hdr_to_bt709.as_deref(),
                 candidate,
+                std::process::Command::output,
             ) {
                 Ok(()) => {
                     crate::utils::fs::replace(&temp_output, &output_path)?;
@@ -768,10 +765,10 @@ mod tests {
             &ffmpeg,
             &media_fixture("cfr-25.mkv"),
             &output,
-            0.04,
-            0.20,
+            (0.04, 0.20),
             None,
             &candidate,
+            std::process::Command::output,
         )
         .expect("exact trim should validate its media output");
 
