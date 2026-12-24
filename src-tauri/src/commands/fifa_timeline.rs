@@ -60,31 +60,54 @@ pub async fn replace_annotations(
         let project_root = validate_path(&project_path)?;
         app.state::<SqliteDb>()
             .with_conn_at(project_database(&project_root), |conn| {
-                let transaction = conn.unchecked_transaction()?;
-                for id in &remove {
-                    transaction.execute(
-                        "DELETE FROM annotations WHERE id = ?1 AND project_id = ?2",
-                        params![id, project_id],
-                    )?;
-                }
-                for annotation in &restore {
-                    // Clip paths are stored relative to the project.
-                    let stored = Annotation {
-                        clip_path: annotation
-                            .clip_path
-                            .as_deref()
-                            .map(|clip_path| stored_clip_path(&project_path, clip_path)),
-                        ..annotation.clone()
-                    };
-                    restore_annotation_at(&transaction, &stored)?;
-                }
-                transaction.commit()?;
-                Ok(())
+                replace_at(
+                    conn,
+                    &project_root,
+                    &project_path,
+                    &project_id,
+                    &remove,
+                    &restore,
+                )
             })?;
         broadcast_annotation_changed(app, &project_path, &project_id);
         Ok(())
     })
     .await
+}
+
+fn replace_at(
+    conn: &rusqlite::Connection,
+    project_root: &std::path::Path,
+    project_path: &str,
+    project_id: &str,
+    remove: &[String],
+    restore: &[Annotation],
+) -> AppResult<()> {
+    if require_target_project_id(conn, project_root)? != project_id {
+        return Err(AppError::Validation(
+            "Annotations belong to another project".into(),
+        ));
+    }
+    let transaction = conn.unchecked_transaction()?;
+    for id in remove {
+        transaction.execute(
+            "DELETE FROM annotations WHERE id = ?1 AND project_id = ?2",
+            params![id, project_id],
+        )?;
+    }
+    for annotation in restore {
+        // Clip paths are stored relative to the project.
+        let stored = Annotation {
+            clip_path: annotation
+                .clip_path
+                .as_deref()
+                .map(|clip_path| stored_clip_path(project_path, clip_path)),
+            ..annotation.clone()
+        };
+        restore_annotation_at(&transaction, project_id, &stored)?;
+    }
+    transaction.commit()?;
+    Ok(())
 }
 
 /// The project's `FIFA` annotations, as stored.
@@ -477,6 +500,24 @@ mod tests {
                 Ok(rows)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn replacement_checks_the_target_even_for_deletes_and_rolls_back_invalid_restores() {
+        let f = fixture();
+        let before = stored(&f);
+        f.sqlite
+            .with_conn(|conn| {
+                let path = f.dir.to_str().unwrap();
+                let remove = ["earlier".to_string()];
+                assert!(replace_at(conn, &f.dir, path, "other", &remove, &[]).is_err());
+                let mut rows = fifa_annotations(conn, PROJECT)?;
+                rows[0].project_id = "other".into();
+                assert!(replace_at(conn, &f.dir, path, PROJECT, &remove, &rows).is_err());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(stored(&f), before);
     }
 
     #[test]

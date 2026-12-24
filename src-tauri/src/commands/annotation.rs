@@ -1,4 +1,5 @@
 use crate::commands::blocking;
+use crate::commands::project::require_target_project_id;
 use crate::db::SqliteDb;
 use crate::error::{AppError, AppResult};
 use crate::models::{
@@ -376,7 +377,7 @@ pub async fn restore_annotation(
     annotation: Annotation,
 ) -> AppResult<Annotation> {
     blocking::with(app, move |sqlite: &SqliteDb| {
-        let db_path = project_db_path(&project_path)?;
+        let root = validate_path(&project_path)?;
         // The window holds the clip's absolute path; the row keeps the form
         // clip paths are stored in.
         let stored = Annotation {
@@ -386,8 +387,9 @@ pub async fn restore_annotation(
                 .map(|clip_path| stored_clip_path(&project_path, clip_path)),
             ..annotation.clone()
         };
-        sqlite.with_conn_at(&db_path, |conn| {
-            restore_annotation_at(conn, &stored)?;
+        sqlite.with_conn_at(project_database(&root), |conn| {
+            let project_id = require_target_project_id(conn, &root)?;
+            restore_annotation_at(conn, &project_id, &stored)?;
             Ok(annotation)
         })
     })
@@ -396,16 +398,26 @@ pub async fn restore_annotation(
 
 pub(crate) fn restore_annotation_at(
     conn: &rusqlite::Connection,
+    project_id: &str,
     annotation: &Annotation,
 ) -> AppResult<()> {
-    conn.execute(
+    if annotation.project_id != project_id {
+        return Err(AppError::Validation(
+            "Annotation belongs to another project".into(),
+        ));
+    }
+    validate_annotation_tag(&annotation.into())?;
+    // Undo must restore exactly what the window holds, including qualifier order.
+    if normalize_qualifiers(annotation.qualifiers.clone())? != annotation.qualifiers {
+        return Err(AppError::Validation("Invalid annotation qualifiers".into()));
+    }
+    let written = conn.execute(
         "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,
                     start_frame, end_frame, coder_id, scheme_version,
                     notes, qualifiers, clip_path, created_at, updated_at, team
                  ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(id) DO UPDATE SET
-                    project_id = excluded.project_id,
                     category = excluded.category,
                     subcategory = excluded.subcategory,
                     label = excluded.label,
@@ -418,7 +430,8 @@ pub(crate) fn restore_annotation_at(
                     clip_path = excluded.clip_path,
                     created_at = excluded.created_at,
                     updated_at = excluded.updated_at,
-                    team = excluded.team",
+                    team = excluded.team
+                 WHERE annotations.project_id = excluded.project_id",
         params![
             annotation.id,
             annotation.project_id,
@@ -437,6 +450,11 @@ pub(crate) fn restore_annotation_at(
             annotation.team.map(TeamSide::as_str),
         ],
     )?;
+    if written == 0 {
+        return Err(AppError::Validation(
+            "Annotation belongs to another project".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -799,6 +817,27 @@ mod retag_tests {
     }
 
     #[test]
+    fn restore_rejects_invalid_snapshots_and_cannot_move_a_row_between_projects() {
+        let conn = database();
+        let original = super::read_annotation(&conn, "a", "p").unwrap();
+        let mut snapshot = original.clone();
+        snapshot.label = "Pass; Shot".into();
+        assert!(restore_annotation_at(&conn, "p", &snapshot).is_err());
+        for text in ["  ", "A|B", "A;B", " Won "] {
+            snapshot = original.clone();
+            snapshot.qualifiers[0].text = text.into();
+            assert!(restore_annotation_at(&conn, "p", &snapshot).is_err());
+        }
+        snapshot = original;
+        snapshot.project_id = "other".into();
+        assert!(restore_annotation_at(&conn, "p", &snapshot).is_err());
+        assert!(restore_annotation_at(&conn, "other", &snapshot).is_err());
+        let unchanged = super::read_annotation(&conn, "a", "p").unwrap();
+        assert_eq!(unchanged.label, "Corner");
+        assert_eq!(unchanged.qualifiers, [won()]);
+    }
+
+    #[test]
     fn replacement_clears_subcategory_and_preserves_non_tag_fields() {
         let conn = database();
         let result = retag_at(
@@ -904,7 +943,7 @@ mod retag_tests {
 
         conn.execute("DELETE FROM annotations WHERE id = 'a'", [])
             .unwrap();
-        restore_annotation_at(&conn, &snapshot).unwrap();
+        restore_annotation_at(&conn, "p", &snapshot).unwrap();
 
         let restored = conn
             .query_row(
@@ -1305,7 +1344,7 @@ mod clip_path_tests {
                 .map(|clip_path| stored_clip_path(&text(&root), clip_path)),
             ..held.clone()
         };
-        restore_annotation_at(&conn, &stored).unwrap();
+        restore_annotation_at(&conn, "p", &stored).unwrap();
 
         let row: Option<String> = conn
             .query_row("SELECT clip_path FROM annotations", [], |row| row.get(0))
