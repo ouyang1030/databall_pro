@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FrameIndex } from '@/lib/bindings'
 
 const readVideoCrops = vi.hoisted(() => vi.fn())
-vi.mock('@/features/vfx/lib/videoCrops', () => ({ readVideoCrops }))
+const releaseVideoCropBuffers = vi.hoisted(() => vi.fn())
+vi.mock('@/features/vfx/lib/videoCrops', () => ({
+  readVideoCrops,
+  releaseVideoCropBuffers,
+}))
 
 import { BurnInSourceFrameController } from './burnInSourceFrame'
 
@@ -213,8 +217,8 @@ describe('BurnInSourceFrameController', () => {
   })
 
   it('copies the picture as it is in the file, once through a freeze', async () => {
-    readVideoCrops.mockImplementation((_image, _crops, sheet) =>
-      new Uint8Array(sheet.width * sheet.height * 4).fill(88)
+    readVideoCrops.mockImplementation((_image, _crops, _sheet, destination) =>
+      destination.fill(88)
     )
     const putImageData = vi.fn()
     const getContext = vi
@@ -241,12 +245,19 @@ describe('BurnInSourceFrameController', () => {
 
     expect((await controller.frameAt(41)).image).toBe(image)
     expect(readVideoCrops).toHaveBeenCalledTimes(1)
-    expect((await controller.frameAt(80)).image).not.toBe(image)
+    expect((await controller.frameAt(80)).image).toBe(image)
+    expect(putImageData).toHaveBeenCalledTimes(2)
+    expect(putImageData.mock.calls[1]?.[0]).toBe(
+      putImageData.mock.calls[0]?.[0]
+    )
+    expect(getContext).toHaveBeenCalledTimes(1)
 
     // Outlines are read from the video itself.
     expect((await controller.frameIfAvailable(80))?.image).toBe(video)
     expect(readVideoCrops).toHaveBeenCalledTimes(2)
     controller.dispose()
+    expect(image).toMatchObject({ width: 1, height: 1 })
+    expect(releaseVideoCropBuffers).toHaveBeenCalled()
     getContext.mockRestore()
   })
 

@@ -7,7 +7,10 @@ import {
   frameOfTime,
   snapMsToFramePts,
 } from '@/features/vfx/lib/frameNav'
-import { readVideoCrops } from '@/features/vfx/lib/videoCrops'
+import {
+  readVideoCrops,
+  releaseVideoCropBuffers,
+} from '@/features/vfx/lib/videoCrops'
 import type { DrawSourceFrame } from '@/features/vfx/drawers/types'
 
 const DEFAULT_TIMEOUT_MS = 10_000
@@ -100,31 +103,6 @@ function frameToleranceMs(index: FrameIndex | null, frame: number): number {
 }
 
 /**
- * The picture in the colours of the file, which the exported picture around it
- * has as well. The macOS webview gives a video to a 2D canvas in the colours of
- * the screen, up to 11 levels brighter, but to WebGL as it is in the file.
- */
-function inFileColours(frame: DrawSourceFrame): DrawSourceFrame {
-  const { image, width, height } = frame
-  const pixels = readVideoCrops(image, [{ x: 0, y: 0, width: 1, height: 1 }], {
-    cellWidth: width,
-    cellHeight: height,
-    columns: 1,
-    width,
-    height,
-  })
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!pixels || !ctx) return frame
-  const copy = ctx.createImageData(width, height)
-  copy.data.set(pixels)
-  ctx.putImageData(copy, 0, 0)
-  return { ...frame, image: canvas }
-}
-
-/**
  * Decoder surface for effects that read the picture during an export: the
  * magnifier and the outlines of players in front of what is drawn on the
  * pitch. It reads its own file, not the editor's video, and confirms the
@@ -142,6 +120,11 @@ export class BurnInSourceFrameController {
   private latest: { ptsMs: number; frame: Promise<DrawSourceFrame> } | null =
     null
   private copied: DrawSourceFrame | null = null
+  private surface: {
+    canvas: HTMLCanvasElement
+    ctx: CanvasRenderingContext2D
+    copy: ImageData
+  } | null = null
   private failures = 0
 
   constructor({
@@ -183,10 +166,43 @@ export class BurnInSourceFrameController {
     }
   }
 
+  // WebKit's 2D canvas uses screen colours for video. Read the file colours
+  // through WebGL into one reusable ImageData, consumed before the next seek.
+  private inFileColours(frame: DrawSourceFrame): DrawSourceFrame {
+    const { image, width, height } = frame
+    if (
+      this.surface?.canvas.width !== width ||
+      this.surface.canvas.height !== height
+    ) {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return frame
+      this.surface = { canvas, ctx, copy: ctx.createImageData(width, height) }
+    }
+    const { canvas, ctx, copy } = this.surface
+    const pixels = readVideoCrops(
+      image,
+      [{ x: 0, y: 0, width: 1, height: 1 }],
+      {
+        cellWidth: width,
+        cellHeight: height,
+        columns: 1,
+        width,
+        height,
+      },
+      new Uint8Array(copy.data.buffer)
+    )
+    if (!pixels) return frame
+    ctx.putImageData(copy, 0, 0)
+    return { ...frame, image: canvas }
+  }
+
   /** For copying the picture into a drawing. */
   async frameAt(sourceMs: number): Promise<DrawSourceFrame> {
     const frame = await this.seekTo(sourceMs)
-    if (this.copied?.id !== frame.id) this.copied = inFileColours(frame)
+    if (this.copied?.id !== frame.id) this.copied = this.inFileColours(frame)
     return this.copied
   }
 
@@ -230,6 +246,11 @@ export class BurnInSourceFrameController {
   dispose(): void {
     this.latest = null
     this.copied = null
+    if (this.surface) {
+      this.surface.canvas.width = this.surface.canvas.height = 1
+      this.surface = null
+      releaseVideoCropBuffers()
+    }
     this.video.pause()
     this.video.removeAttribute('src')
     this.video.load()

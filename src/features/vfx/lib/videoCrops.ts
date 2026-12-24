@@ -115,6 +115,25 @@ function createContext(): WebGLRenderingContext | null {
   return gl
 }
 
+/** Full-frame exports share the preview's context. Drop the large backing
+ * buffers after the last frame, keeping the shaders and bindings for reuse. */
+export function releaseVideoCropBuffers(): void {
+  const gl = context
+  if (!gl || gl.isContextLost()) return
+  gl.canvas.width = gl.canvas.height = 1
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    1,
+    1,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    null
+  )
+}
+
 /**
  * RGBA pixels of a sheet of crops, first row on top. Null when the picture
  * cannot be read: no WebGL, a lost context, a video the page may not look into.
@@ -126,7 +145,8 @@ function createContext(): WebGLRenderingContext | null {
 export function readVideoCrops(
   image: TexImageSource,
   crops: readonly VideoCrop[],
-  sheet: CropSheet
+  sheet: CropSheet,
+  destination?: Uint8Array
 ): Uint8Array | null {
   if (!context || context.isContextLost()) context = createContext()
   const gl = context
@@ -169,7 +189,7 @@ export function readVideoCrops(
   gl.viewport(0, 0, width, height)
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.STREAM_DRAW)
   gl.drawArrays(gl.TRIANGLES, 0, crops.length * 6)
-  const pixels = new Uint8Array(sheet.width * sheet.height * 4)
+  const pixels = destination ?? new Uint8Array(sheet.width * sheet.height * 4)
   gl.readPixels(
     0,
     0,
