@@ -1,4 +1,5 @@
 import type { Detection, VfxEffect, Vec2Norm } from '../types'
+import { movePoints } from './effectPoints'
 import { detectionFeet } from './fieldPosition'
 
 /**
@@ -105,47 +106,8 @@ export function anchorEffectToFeet(
   if (!anchor) return null
   const dx = feet[0] - anchor[0]
   const dy = feet[1] - anchor[1]
-  const shift = (p: Vec2Norm): Vec2Norm => [p[0] + dx, p[1] + dy]
-  switch (effect.kind) {
-    case 'arrow':
-      return {
-        ...effect,
-        start: shift(effect.start),
-        end: shift(effect.end),
-        mid: effect.mid ? shift(effect.mid) : undefined,
-        keyframes: undefined,
-      }
-    case 'arrow3d':
-    case 'arc3d':
-      return { ...effect, start: shift(effect.start), end: shift(effect.end) }
-    case 'text':
-      return { ...effect, pos: shift(effect.pos) }
-    case 'terrainLine':
-      // Following a player drops the grass-lock (field coords) and rides the
-      // screen points so the shape tracks the moving detection.
-      return {
-        ...effect,
-        a: shift(effect.a),
-        b: shift(effect.b),
-        aField: undefined,
-        bField: undefined,
-      }
-    case 'magnifier':
-    case 'spotlight':
-      return { ...effect, center: shift(effect.center) }
-    case 'zone':
-    case 'freeForm':
-    case 'timer':
-    case 'movePlayer':
-    case 'visionCone':
-    case 'manMark':
-    case 'linkedRings':
-    case 'formationArea':
-    case 'playerPlate':
-      // No single-anchor follow — primaryAnchor returns null for these, so this
-      // branch is never reached; return unchanged to keep the switch total.
-      return effect
-  }
+  const moved = movePoints(effect, ([x, y]) => [x + dx, y + dy])
+  return moved.kind === 'arrow' ? { ...moved, keyframes: undefined } : moved
 }
 
 /** Feet (ground-contact) of a bound player in a frame, or null if the track is

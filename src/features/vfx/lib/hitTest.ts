@@ -7,9 +7,6 @@ import { designSpace } from './designSpace'
 import { resolveDrawnGeometry } from './drawnGeometry'
 import { effectsInPaintOrder } from './effectLayer'
 
-/** What decides where effects are on this frame; `dims` comes separately. */
-export type RuntimeHitTestContext = Partial<Omit<GeometryContext, 'dims'>>
-
 /**
  * Convert a normalized point to absolute CSS pixels.  Hit-test logic
  * lives in pixel space so click tolerances are isotropic — see comment
@@ -79,8 +76,8 @@ export function hitTestEffects(
   textBboxes: ReadonlyMap<string, TextBbox>,
   /** Click forgiveness in CSS pixels for line/segment hits. */
   hitToleranceCSS = 8,
-  /** Exact-frame inputs for effects whose geometry follows tracked players. */
-  runtime?: RuntimeHitTestContext
+  /** What decides where the effects are on this frame. */
+  runtime?: Partial<GeometryContext>
 ): VfxEffect | null {
   // Descriptors hit-test in pixel space — see `toPixel` + the per-tool
   // implementations.  The previous reduce-to-normalized approach used
@@ -94,13 +91,11 @@ export function hitTestEffects(
   const design = designSpace(dims)
   const opts = { tolerance: hitToleranceCSS / design.scale, ...runtime }
   const geometry: GeometryContext = {
-    dims: design.dims,
-    detections: runtime?.detections ?? [],
-    trackAnchorAt: runtime?.trackAnchorAt,
-    calibration: runtime?.calibration ?? null,
-    source: runtime?.source ?? null,
-    video: runtime?.video ?? null,
-    currentMs: runtime?.currentMs,
+    detections: [],
+    calibration: null,
+    source: null,
+    video: null,
+    ...runtime,
   }
   const ordered = effectsInPaintOrder(effects)
 

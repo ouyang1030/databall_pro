@@ -180,10 +180,6 @@ describe('Zone per-vertex tracking', () => {
 
   it('resolves each bound vertex from its own exact-time track', () => {
     const result = resolveZoneVertices(effect, {
-      dims,
-      video: null,
-      source: null,
-      calibration: null,
       detections: [],
       trackAnchorAt: trackId =>
         trackId === 3
@@ -200,10 +196,6 @@ describe('Zone per-vertex tracking', () => {
 
   it('hides the closed area when any bound vertex is unavailable', () => {
     const result = resolveZoneVertices(effect, {
-      dims,
-      video: null,
-      source: null,
-      calibration: null,
       detections: [],
       trackAnchorAt: trackId =>
         trackId === 3 ? { feet: [0.2, 0.7], opacity: 1 } : null,

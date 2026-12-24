@@ -1,45 +1,6 @@
 import type { VfxEffect, Vec2Norm } from '../types'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
-
-/**
- * Every stored position of an effect that a translation moves — the points
- * `translateEffect` shifts, keyframes and control points included.
- */
-function translatedPoints(effect: VfxEffect): readonly Vec2Norm[] {
-  switch (effect.kind) {
-    case 'arrow':
-      return [
-        effect.start,
-        effect.end,
-        ...(effect.mid ? [effect.mid] : []),
-        ...(effect.keyframes ?? []).flatMap(kf => [kf.start, kf.end]),
-      ]
-    case 'arrow3d':
-    case 'arc3d':
-      return [effect.start, effect.end]
-    case 'text':
-    case 'timer':
-      return [effect.pos]
-    case 'movePlayer':
-      return [effect.source, effect.target]
-    case 'magnifier':
-    case 'spotlight':
-      return [effect.center]
-    case 'terrainLine':
-      return [effect.a, effect.b]
-    case 'zone':
-    case 'freeForm':
-      return effect.points
-    case 'visionCone':
-      return [effect.apex, effect.left, effect.right]
-    case 'linkedRings':
-    case 'formationArea':
-      return effect.nodes.map(n => n.center)
-    case 'manMark':
-    case 'playerPlate':
-      return []
-  }
-}
+import { effectPoints, movePoints } from './effectPoints'
 
 /**
  * Limit a drag so no point of the effect leaves the frame.
@@ -56,7 +17,7 @@ export function clampTranslation(
   dx: number,
   dy: number
 ): [number, number] {
-  const points = translatedPoints(effect)
+  const points = effectPoints(effect)
   if (points.length === 0) return [dx, dy]
   const clampAxis = (delta: number, axis: 0 | 1) => {
     const values = points.map(p => p[axis])
@@ -73,88 +34,20 @@ export function clampTranslation(
  * Translate every normalized point of an effect by (dx, dy) — the primitive
  * behind dragging a selected effect around by its dashed box. The delta is
  * clamped so the effect stays inside the frame (see `clampTranslation`).
- * Field-locked coordinates (zone pitch metres) are dropped so the moved shape
- * rides screen space, matching how anchoring to a player detaches the
- * grass-lock. `manMark` and `playerPlate` belong to players (no free geometry)
- * and are returned unchanged.
+ * `manMark` and `playerPlate` belong to players and are returned unchanged.
  */
 export function translateEffect(
   effect: VfxEffect,
   requestedDx: number,
   requestedDy: number
 ): VfxEffect {
+  if (effect.kind === 'manMark' || effect.kind === 'playerPlate') return effect
   const [dx, dy] = clampTranslation(effect, requestedDx, requestedDy)
   if (dx === 0 && dy === 0) return effect
-  const shift = (p: Vec2Norm): Vec2Norm => [p[0] + dx, p[1] + dy]
-  switch (effect.kind) {
-    case 'arrow':
-      return {
-        ...effect,
-        start: shift(effect.start),
-        end: shift(effect.end),
-        mid: effect.mid ? shift(effect.mid) : undefined,
-        keyframes: effect.keyframes?.map(kf => ({
-          ...kf,
-          start: shift(kf.start),
-          end: shift(kf.end),
-        })),
-      }
-    case 'arrow3d':
-      return {
-        ...effect,
-        start: shift(effect.start),
-        end: shift(effect.end),
-        ...('aField' in effect ? { aField: undefined, bField: undefined } : {}),
-      }
-    case 'arc3d':
-      return { ...effect, start: shift(effect.start), end: shift(effect.end) }
-    case 'text':
-    case 'timer':
-      return { ...effect, pos: shift(effect.pos) }
-    case 'movePlayer':
-      return {
-        ...effect,
-        source: shift(effect.source),
-        target: shift(effect.target),
-      }
-    case 'magnifier':
-    case 'spotlight':
-      return { ...effect, center: shift(effect.center) }
-    case 'terrainLine':
-      return {
-        ...effect,
-        a: shift(effect.a),
-        b: shift(effect.b),
-        aField: undefined,
-        bField: undefined,
-      }
-    case 'zone':
-      return {
-        ...effect,
-        points: effect.points.map(shift),
-        pointsField: undefined,
-        pointTrackIds: undefined,
-        trackId: undefined,
-      }
-    case 'freeForm':
-      return { ...effect, points: effect.points.map(shift) }
-    case 'visionCone':
-      return {
-        ...effect,
-        apex: shift(effect.apex),
-        left: shift(effect.left),
-        right: shift(effect.right),
-      }
-    case 'linkedRings':
-    case 'formationArea':
-      return {
-        ...effect,
-        nodes: effect.nodes.map(n => ({ ...n, center: shift(n.center) })),
-      }
-    case 'manMark':
-    case 'playerPlate':
-      return effect
-  }
+  const moved = movePoints(effect, ([x, y]) => [x + dx, y + dy])
+  return moved.kind === 'zone'
+    ? { ...moved, pointTrackIds: undefined, trackId: undefined }
+    : moved
 }
 
 /** Whether an effect can be dragged as a whole (man-mark and player plates

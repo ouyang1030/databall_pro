@@ -11,8 +11,7 @@ description: 'Das Video bei einem Bild anhalten und es mit Zeichnungen erklären
 3. Spiele den Clip ab. Er bleibt bei dem Bild stehen, zeigt die Zeichnungen und läuft dann
    weiter. Drücke währenddessen die `Leertaste`, um dort zu bleiben.
 
-Um das Standbild länger oder kürzer zu machen, wähle eine seiner Zeichnungen aus und klicke
-auf die Uhr, **Anzeigedauer**. Um es zu entfernen, lösche seine Zeichnungen.
+Um das Standbild zu entfernen, lösche seine Zeichnungen.
 
 Blaue Punkte auf der Zeitleiste stehen für Zeichnungen. Klicke einen an, um zu seinem Bild zu
 springen.
@@ -23,6 +22,18 @@ bewegt sich mit dem Video und verlässt das Standbild. Ein **Timer** und ein **N
 gehören nie dazu, und der Timer zählt es nicht mit.
 
 Das exportierte Video ist um seine Standbilder länger als der Clip. Sie haben keinen Ton.
+
+## Festlegen, wann eine Zeichnung zu sehen ist
+
+Wähle eine Zeichnung aus und klicke auf die Uhr, **Anzeigezeit**:
+
+| Einstellung              | Wirkung                                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------------------------- |
+| **Nur dieses Standbild** | Die Zeichnung verschwindet am Ende des Standbilds                                                   |
+| **Standbild + danach**   | Sie bleibt danach so viele Sekunden, wie in **Nach dem Standbild (s)** steht                        |
+| **Ganzer Clip**          | Sie verlässt das Standbild und ist im ganzen Clip zu sehen, oder von **Start (s)** bis **Ende (s)** |
+| **Standbilddauer (s)**   | So lange dauert das Standbild, für alle seine Zeichnungen                                           |
+| **Aktuelle Zeit**        | Trägt die Zeit des angezeigten Bilds ein                                                            |
 
 ## Zeichnungen nacheinander zeigen
 

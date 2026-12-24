@@ -12,7 +12,10 @@ export interface EffectToolbarPosition {
 }
 
 const GAP_PX = 12
+const EDGE_PX = 4
 const BAR_HEIGHT_PX = 32
+/** Half of the bar with all its buttons; `left` is its middle. */
+const BAR_HALF_WIDTH_PX = 92
 
 /**
  * Materialize per-frame tracking geometry for the authoring toolbar. The
@@ -25,11 +28,7 @@ export function resolveEffectForToolbar(
   if (effect.kind === 'zone') {
     const resolved = resolveZoneVertices(effect, dctx)
     if (resolved.opacity <= 0) return null
-    return {
-      ...effect,
-      points: resolved.points,
-      pointsField: undefined,
-    }
+    return { ...effect, points: resolved.points }
   }
 
   if (effect.kind === 'linkedRings' || effect.kind === 'formationArea') {
@@ -71,17 +70,31 @@ export function resolveEffectForToolbar(
   return effect
 }
 
+/** Null when the camera has left the drawing behind. */
 export function effectToolbarPosition(
   effect: VfxEffect,
   dims: VideoOverlayDimensions,
   textBbox?: { x: number; y: number; w: number; h: number }
-): EffectToolbarPosition {
+): EffectToolbarPosition | null {
   const bounds = effectBoundsPx(effect, dims, textBbox)
+  if (
+    bounds &&
+    (bounds.maxX < 0 ||
+      bounds.minX > dims.width ||
+      bounds.maxY < 0 ||
+      bounds.minY > dims.height)
+  ) {
+    return null
+  }
   const centerX = bounds ? (bounds.minX + bounds.maxX) / 2 : dims.width / 2
   const topRaw = bounds ? bounds.minY - GAP_PX - BAR_HEIGHT_PX : GAP_PX
+  const minLeft = EDGE_PX + BAR_HALF_WIDTH_PX
   return {
-    left: Math.max(4, Math.min(dims.width - 4, centerX)),
-    top: Math.max(4, Math.min(dims.height - BAR_HEIGHT_PX - 4, topRaw)),
+    left: Math.max(minLeft, Math.min(dims.width - minLeft, centerX)),
+    top: Math.max(
+      EDGE_PX,
+      Math.min(dims.height - BAR_HEIGHT_PX - EDGE_PX, topRaw)
+    ),
   }
 }
 
@@ -93,14 +106,14 @@ export function applyEffectToolbarPosition(
   textBbox?: { x: number; y: number; w: number; h: number }
 ): void {
   if (!element) return
-  if (!effect) {
+  const position = effect && effectToolbarPosition(effect, dims, textBbox)
+  if (!position) {
     element.style.visibility = 'hidden'
     return
   }
   if (element.style.visibility !== 'visible') {
     element.style.visibility = 'visible'
   }
-  const position = effectToolbarPosition(effect, dims, textBbox)
   const left = `${position.left}px`
   const top = `${position.top}px`
   if (element.style.left !== left) element.style.left = left

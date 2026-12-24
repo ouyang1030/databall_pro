@@ -1,12 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { colorWithAlpha, makeArrowFromPreview, useVfxStore } from './vfxStore'
+import {
+  colorWithAlpha,
+  DEFAULT_AFTER_HOLD_MS,
+  makeArrowFromPreview,
+  useVfxStore,
+} from './vfxStore'
 import { isDynamicEffect } from '@/features/vfx/lib/effectClassify'
 import { ENTER_STAGGER_MS } from '@/features/vfx/lib/enterAnimation'
 import type {
   Arc3dEffect,
   ArrowEffect,
   FormationAreaEffect,
+  TextEffect,
   TimerEffect,
   ZoneEffect,
 } from '@/features/vfx/types'
@@ -373,6 +379,20 @@ describe('vfxStore — follow start frame', () => {
     expect(useVfxStore.getState().effects[0]!.startMs).toBe(1000)
   })
 
+  it('starts a follow anew when it is bound outside the time it had', () => {
+    const { addEffect, bindEffectToTrack } = useVfxStore.getState()
+    addEffect({ ...arrow('over'), startMs: 1000, endMs: 3000 })
+    addEffect({ ...arrow('not-yet'), startMs: 9000 })
+    addEffect({ ...arrow('running'), startMs: 1000, endMs: 6000 })
+    for (const id of ['over', 'not-yet', 'running']) {
+      bindEffectToTrack(id, 7, 4200)
+    }
+    const [over, notYet, running] = useVfxStore.getState().effects
+    expect([over?.startMs, over?.endMs]).toEqual([4200, undefined])
+    expect([notYet?.startMs, notYet?.endMs]).toEqual([4200, undefined])
+    expect([running?.startMs, running?.endMs]).toEqual([1000, 6000])
+  })
+
   it('addEffect stamps the paused frame on an already-bound effect', () => {
     useVfxStore
       .getState()
@@ -468,7 +488,7 @@ describe('vfxStore — linked-ring chains', () => {
 
   it('committing selects the new chain so its action bar appears', () => {
     drawChain()
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     const s = useVfxStore.getState()
     expect(s.selectedTool).toBe('select')
     expect(s.selectedEffectId).toBe(s.effects[0]!.id)
@@ -480,7 +500,7 @@ describe('vfxStore — linked-ring chains', () => {
       showDistance: true,
     })
     drawChain()
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     expect(useVfxStore.getState().effects[0]).toMatchObject({
       kind: 'linkedRings',
       color: '#3b82f6',
@@ -496,7 +516,7 @@ describe('vfxStore — linked-ring chains', () => {
     })
     drawChain()
     useVfxStore.getState().addLinkedRingNode({ center: [0.8, 0.3] })
-    useVfxStore.getState().commitFormationArea(2000)
+    useVfxStore.getState().commitFormationArea({ holdAtMs: 2000 })
     expect(useVfxStore.getState().effects[0]).toMatchObject({
       kind: 'formationArea',
       color: '#22c55e',
@@ -507,7 +527,7 @@ describe('vfxStore — linked-ring chains', () => {
 
   it('a static chain still joins the paused frame’s freeze hold', () => {
     drawChain()
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     const effect = useVfxStore.getState().effects[0]!
     expect(effect.holdId).toBeDefined()
     expect(effect.startMs).toBeUndefined()
@@ -515,7 +535,7 @@ describe('vfxStore — linked-ring chains', () => {
 
   it('a chain with a pinned node skips the hold and starts on that frame', () => {
     drawChain(5)
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     const effect = useVfxStore.getState().effects[0]!
     expect(effect.holdId).toBeUndefined()
     expect(effect.startMs).toBe(2000)
@@ -524,7 +544,7 @@ describe('vfxStore — linked-ring chains', () => {
 
   it('setChainNodeTracks pins nodes and promotes the chain off its hold', () => {
     drawChain()
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     const id = useVfxStore.getState().effects[0]!.id
     useVfxStore
       .getState()
@@ -542,7 +562,7 @@ describe('vfxStore — linked-ring chains', () => {
 
   it('clearing every pin leaves the chain static at the given centres', () => {
     drawChain(5)
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     const id = useVfxStore.getState().effects[0]!.id
     useVfxStore
       .getState()
@@ -577,7 +597,7 @@ describe('vfxStore — orphaned freeze holds', () => {
     store.startLinkedRings()
     store.addLinkedRingNode({ center: [0.2, 0.2] })
     store.addLinkedRingNode({ center: [0.6, 0.6] })
-    store.commitLinkedRings(2000)
+    store.commitLinkedRings({ holdAtMs: 2000 })
     expect(useVfxStore.getState().holds).toHaveLength(1)
     const id = useVfxStore.getState().effects[0]!.id
     useVfxStore
@@ -700,7 +720,7 @@ describe('vfxStore — tool semantics', () => {
     store.addZonePoint([0.2, 0.4], 3)
     store.addZonePoint([0.5, 0.7], 8)
     store.addZonePoint([0.8, 0.6])
-    store.commitZone(undefined, 1_000)
+    store.commitZone({ holdAtMs: 1_000 })
     const zone = useVfxStore.getState().effects[0] as ZoneEffect
 
     useVfxStore
@@ -977,7 +997,7 @@ describe('vfxStore — freeze-frame holds', () => {
     store.addZonePoint([0.1, 0.1])
     store.addZonePoint([0.5, 0.1])
     store.addZonePoint([0.3, 0.5])
-    useVfxStore.getState().commitZone(undefined, 2_000)
+    useVfxStore.getState().commitZone({ holdAtMs: 2_000 })
     const s = useVfxStore.getState()
     expect(s.holds).toHaveLength(1)
     expect(s.effects[0]?.holdId).toBe(s.holds[0]?.id)
@@ -1065,7 +1085,7 @@ describe('vfxStore — every commit on a freeze takes a stagger slot', () => {
     store.addZonePoint([0.1, 0.1])
     store.addZonePoint([0.4, 0.1])
     store.addZonePoint([0.25, 0.4])
-    useVfxStore.getState().commitZone(undefined, 2000)
+    useVfxStore.getState().commitZone({ holdAtMs: 2000 })
     expect(delays()).toEqual([0, ENTER_STAGGER_MS])
   })
 
@@ -1075,13 +1095,13 @@ describe('vfxStore — every commit on a freeze takes a stagger slot', () => {
     store.startLinkedRings()
     store.addLinkedRingNode({ center: [0.2, 0.2] })
     store.addLinkedRingNode({ center: [0.6, 0.6] })
-    useVfxStore.getState().commitLinkedRings(2000)
+    useVfxStore.getState().commitLinkedRings({ holdAtMs: 2000 })
     const again = useVfxStore.getState()
     again.startLinkedRings()
     again.addLinkedRingNode({ center: [0.5, 0.5] })
     again.addLinkedRingNode({ center: [0.3, 0.7] })
     again.addLinkedRingNode({ center: [0.7, 0.7] })
-    useVfxStore.getState().commitVisionCone(2000)
+    useVfxStore.getState().commitVisionCone({ holdAtMs: 2000 })
     expect(delays()).toEqual([0, ENTER_STAGGER_MS, 2 * ENTER_STAGGER_MS])
     expect(
       new Set(useVfxStore.getState().effects.map(e => e.holdId)).size
@@ -1094,7 +1114,7 @@ describe('vfxStore — every commit on a freeze takes a stagger slot', () => {
     store.addZonePoint([0.1, 0.1])
     store.addZonePoint([0.4, 0.1])
     store.addZonePoint([0.25, 0.4])
-    useVfxStore.getState().commitZone(undefined, undefined)
+    useVfxStore.getState().commitZone()
     expect(useVfxStore.getState().effects[0]?.enter).toBeUndefined()
     expect(useVfxStore.getState().holds).toEqual([])
   })
@@ -1120,5 +1140,195 @@ describe('vfxStore — switching clips', () => {
     useVfxStore.getState().setEffects([])
     expect(useVfxStore.getState().zoneDraft).toBeNull()
     expect(useVfxStore.getState().linkedRingsDraft).toBeNull()
+  })
+})
+
+describe('vfxStore — the frame a drawing lies on', () => {
+  const nodes = (count: number) => {
+    const store = useVfxStore.getState()
+    store.startLinkedRings()
+    for (let i = 0; i < count; i++) {
+      store.addLinkedRingNode({ center: [0.2 + i * 0.2, 0.3 + (i % 2) * 0.2] })
+    }
+  }
+  const latest = () => useVfxStore.getState().effects.at(-1)
+
+  it('is kept for what lies on the pitch, paused or playing', () => {
+    const { addEffect } = useVfxStore.getState()
+    addEffect(arrow('playing'), { groundMs: 1200 })
+    expect(latest()).toMatchObject({ id: 'playing', groundMs: 1200 })
+    expect(useVfxStore.getState().holds).toEqual([])
+
+    addEffect(arrow('paused'), { groundMs: 2000, holdAtMs: 2000 })
+    expect(latest()).toMatchObject({ id: 'paused', groundMs: 2000 })
+    addEffect(arrow('freeze'), { holdAtMs: 2000 })
+    expect(latest()).toMatchObject({ id: 'freeze', groundMs: 2000 })
+  })
+
+  it('is left out for what lies on the screen', () => {
+    const { addEffect } = useVfxStore.getState()
+    const caption: TextEffect = {
+      id: 'caption',
+      kind: 'text',
+      pos: [0.1, 0.9],
+      text: 'High press',
+      color: '#fff',
+      fontSize: 24,
+    }
+    addEffect(caption, { groundMs: 1200 })
+    expect(latest()?.groundMs).toBeUndefined()
+    addEffect(
+      {
+        id: 'clock',
+        kind: 'timer',
+        pos: [0.5, 0.1],
+        color: '#fff',
+        fontSize: 24,
+        segments: [],
+      },
+      { groundMs: 1200 }
+    )
+    expect(latest()?.groundMs).toBeUndefined()
+  })
+
+  it('is kept by every multi-point tool', () => {
+    const on = { groundMs: 1200 }
+    const store = useVfxStore.getState()
+    store.startZone()
+    store.addZonePoint([0.1, 0.1])
+    store.addZonePoint([0.4, 0.1])
+    store.addZonePoint([0.25, 0.4])
+    store.commitZone(on)
+    nodes(2)
+    store.commitLinkedRings(on)
+    nodes(3)
+    store.commitFormationArea(on)
+    nodes(3)
+    store.commitVisionCone(on)
+    expect(
+      useVfxStore.getState().effects.map(e => [e.kind, e.groundMs])
+    ).toEqual([
+      ['zone', 1200],
+      ['linkedRings', 1200],
+      ['formationArea', 1200],
+      ['visionCone', 1200],
+    ])
+  })
+
+  it('moves along when the points are read off another frame', () => {
+    nodes(2)
+    const store = useVfxStore.getState()
+    store.commitLinkedRings({ groundMs: 1200 })
+    const id = latest()?.id ?? ''
+    const here = [
+      { center: [0.3, 0.3] as const, trackId: 9 },
+      { center: [0.6, 0.6] as const },
+    ]
+    store.setChainNodeTracks(id, here, 7000)
+    expect(latest()?.groundMs).toBe(7000)
+    // One that lies on the screen stays there.
+    store.updateEffect(id, { groundMs: undefined })
+    store.setChainNodeTracks(id, here, 8000)
+    expect(latest()?.groundMs).toBeUndefined()
+  })
+})
+
+describe('vfxStore — when a still drawing shows', () => {
+  const effect = (id = 'a') =>
+    useVfxStore.getState().effects.find(e => e.id === id)
+  const windowOf = (id = 'a') => [effect(id)?.startMs, effect(id)?.endMs]
+
+  it('goes from the freeze to some time after it, to the clip and back', () => {
+    const { addEffect, setFreezeScope } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 2000 })
+    const holdId = effect()?.holdId
+
+    setFreezeScope('a', 'holdAndAfter', 2000)
+    expect(effect()?.holdId).toBe(holdId)
+    expect(windowOf()).toEqual([2000, 2000 + DEFAULT_AFTER_HOLD_MS])
+
+    setFreezeScope('a', 'clip', 2000)
+    expect(effect()?.holdId).toBeUndefined()
+    expect(windowOf()).toEqual([undefined, undefined])
+    // Nothing is left to freeze for.
+    expect(useVfxStore.getState().holds).toEqual([])
+
+    setFreezeScope('a', 'hold', 6000)
+    expect(useVfxStore.getState().holds).toMatchObject([{ sourceMs: 6000 }])
+    expect(effect()?.holdId).toBe(useVfxStore.getState().holds[0]?.id)
+    expect(windowOf()).toEqual([undefined, undefined])
+  })
+
+  it('is one undo step, freeze included', () => {
+    const { addEffect, setFreezeScope, undo } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 2000 })
+    const before = useVfxStore.getState()
+    setFreezeScope('a', 'clip', 2000)
+    undo()
+    expect(useVfxStore.getState().effects).toEqual(before.effects)
+    expect(useVfxStore.getState().holds).toEqual(before.holds)
+  })
+
+  it('keeps its own freeze, whatever frame is on screen', () => {
+    const { addEffect, setFreezeScope } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 2000 })
+    setFreezeScope('a', 'holdAndAfter', 2000)
+    setFreezeScope('a', 'hold', 4500)
+    expect(useVfxStore.getState().holds).toMatchObject([{ sourceMs: 2000 }])
+    expect(windowOf()).toEqual([undefined, undefined])
+  })
+
+  it('leaves a freeze to the other drawings on it', () => {
+    const { addEffect, setFreezeScope } = useVfxStore.getState()
+    addEffect(arrow('a'), { holdAtMs: 2000 })
+    addEffect(arrow('b'), { holdAtMs: 2000 })
+    setFreezeScope('a', 'clip', 2000)
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+    // Back on it, it is the last to enter.
+    setFreezeScope('a', 'hold', 2000)
+    expect(useVfxStore.getState().holds).toHaveLength(1)
+    expect(effect('a')?.holdId).toBe(effect('b')?.holdId)
+  })
+
+  it('gives a drawing that never was on a freeze its place in the sequence', () => {
+    const { addEffect, setFreezeScope } = useVfxStore.getState()
+    addEffect(arrow('b'), { holdAtMs: 2000 })
+    addEffect(arrow('a'))
+    setFreezeScope('a', 'hold', 2000)
+    expect(effect('a')?.enter?.delayMs).toBe(ENTER_STAGGER_MS)
+  })
+
+  it('locks a drawing from before there was a lock once it leaves its freeze', () => {
+    const { setEffects, setHolds, setFreezeScope } = useVfxStore.getState()
+    const caption: TextEffect = {
+      id: 'caption',
+      kind: 'text',
+      pos: [0.1, 0.9],
+      text: 'High press',
+      color: '#fff',
+      fontSize: 24,
+      holdId: 'h',
+    }
+    setEffects([{ ...arrow('a'), holdId: 'h' }, caption])
+    setHolds([{ id: 'h', sourceMs: 2000, holdDurationMs: 3000 }])
+    setFreezeScope('a', 'holdAndAfter', 2000)
+    setFreezeScope('caption', 'holdAndAfter', 2000)
+    expect(effect('a')?.groundMs).toBe(2000)
+    expect(effect('caption')?.groundMs).toBeUndefined()
+    // Taken off the pitch by hand, it stays off.
+    useVfxStore.getState().updateEffect('a', { groundMs: undefined })
+    setFreezeScope('a', 'clip', 2000)
+    expect(effect('a')?.groundMs).toBeUndefined()
+  })
+
+  it('is not for a drawing that follows a player', () => {
+    const { addEffect, bindEffectToTrack, setFreezeScope } =
+      useVfxStore.getState()
+    addEffect(arrow('a'))
+    bindEffectToTrack('a', 7, 4200)
+    const before = useVfxStore.getState()
+    setFreezeScope('a', 'hold', 4200)
+    expect(useVfxStore.getState().effects).toBe(before.effects)
+    expect(useVfxStore.getState().past).toBe(before.past)
   })
 })

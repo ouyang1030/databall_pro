@@ -19,8 +19,10 @@ Zeichnest du bei angehaltenem Video, bleibt die Wiedergabe später
 [bei diesem Bild stehen](/DataballPro/de/telestration/freeze-frame/), um die Zeichnung zu
 zeigen. Zeichnest du während der Wiedergabe, ist die Zeichnung im ganzen Clip zu sehen.
 
-Um eine Zeichnung zu verschieben, zu verformen oder zu löschen, wähle oben **Auswählen** und
-klicke sie an. **Löschen** daneben entfernt alle Zeichnungen des Clips.
+Um eine Zeichnung zu verschieben, zu ändern oder zu löschen, wähle oben **Auswählen** und
+klicke sie an. Darüber änderst du mit **Eigenschaften** Farbe, Stärke oder Text und legst mit
+**Anzeigezeit** fest, wann sie erscheint und verschwindet. **Löschen** oben entfernt alle
+Zeichnungen des Clips.
 
 ## Effekte
 
@@ -48,14 +50,15 @@ klicke sie an. **Löschen** daneben entfernt alle Zeichnungen des Clips.
 | **Text**                | Klicken, tippen, `Enter` drücken                          | Dein Text                                                                                     |
 | **Timer**               | Klicken                                                   | Eine Stoppuhr. Die Schaltfläche darüber startet und hält sie an                               |
 
-Die Einstellungen, die sich mit einem Effekt öffnen, etwa seine Farbe, gelten für alles, was
-du danach zeichnest, nicht für vorhandene Zeichnungen.
+Die Einstellungen im rechten Bereich, etwa die Farbe, gelten für alles, was du danach
+zeichnest.
 
 - **Distanz anzeigen** beschriftet Pfeile, Zonen und die Linien zwischen Spielern, **Fläche
   anzeigen** eine Zone. Beides braucht einen
   [kalibrierten Clip](/DataballPro/de/telestration/player-tracking/#das-spielfeld-kalibrieren).
-- Kalibriere den Clip auch, bevor du eine Zone oder eine Geländelinie zeichnest. Dann bleibt
-  sie auf dem Rasen, wenn sich die Kamera bewegt.
+- In einem kalibrierten Clip bleiben Zeichnungen auf dem Rasen, wenn sich die Kamera bewegt.
+  **Text** bleibt auf dem Bildschirm, solange du nicht in seinen **Eigenschaften** **Am
+  Spielfeld fixieren** einschaltest. Eine Lupe und ein Timer lassen sich nicht fixieren.
 - **Namensschild**, **Manndeckung** und **Spieler verschieben** brauchen einen Clip mit
   [verfolgten Spielern](/DataballPro/de/telestration/player-tracking/#die-spieler-verfolgen).
 

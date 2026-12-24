@@ -103,6 +103,13 @@ interface VfxEffectBase {
    */
   trackId?: number
   /**
+   * Source time of the frame the stored positions lie on. When set, the effect
+   * keeps its place on the pitch: on any other frame of a calibrated clip its
+   * positions are carried along with the camera (`lib/groundLock.ts`). Without a
+   * calibration they stay where they are on screen. Omitted = fixed on screen.
+   */
+  groundMs?: number
+  /**
    * When set, the effect belongs to a freeze-frame hold segment (see
    * `HoldSegment`): it is visible while that hold is playing (and while the
    * video is paused on the hold's frame for editing). Combined with
@@ -269,13 +276,8 @@ export interface ZoneEffect extends VfxEffectBase {
    * point static. The array is aligned 1:1 with `points`.
    */
   pointTrackIds?: readonly (number | null)[]
-  /**
-   * Optional pitch-metre coordinates of the vertices, captured at draw time
-   * when the clip was calibrated. When present (and the clip is calibrated), the
-   * zone is projected field→image each frame so it stays glued to the same grass
-   * and gains perspective as the camera moves; otherwise it falls back to the
-   * screen-space `points`.
-   */
+  /** The vertices in pitch metres. LEGACY: how a zone was locked to the pitch
+   *  before `groundMs`, still read for the ones saved that way. */
   pointsField?: readonly (readonly [number, number])[]
   /** Base fill colour. Rendering always applies the shared tactical-area alpha. */
   color: string
@@ -473,15 +475,13 @@ export interface FormationAreaEffect extends VfxEffectBase {
 /**
  * "Terrain line / 地形线" — a straight reference line laid on the pitch (an
  * offside cue, a defensive line, a channel edge). Static: it never follows
- * players. When the clip is calibrated its endpoints are captured in pitch
- * metres (`aField`/`bField`) so the line stays glued to the same grass and gains
- * perspective as the camera pans; otherwise it falls back to the screen points.
+ * players.
  */
 export interface TerrainLineEffect extends VfxEffectBase {
   kind: 'terrainLine'
   a: Vec2Norm
   b: Vec2Norm
-  /** Pitch-metre endpoints captured at commit when the clip was calibrated. */
+  /** The endpoints in pitch metres. LEGACY, like `ZoneEffect.pointsField`. */
   aField?: readonly [number, number]
   bField?: readonly [number, number]
   color: string
@@ -490,9 +490,8 @@ export interface TerrainLineEffect extends VfxEffectBase {
 }
 
 /**
- * Freehand screen-space stroke sampled from one continuous pointer gesture.
- * It is deliberately a static telestration mark: points never bind to player
- * tracks or field calibration, matching the static arrow workflow.
+ * Freehand stroke sampled from one continuous pointer gesture. A static mark
+ * like the arrow: its points never bind to player tracks.
  */
 export interface FreeFormEffect extends VfxEffectBase {
   kind: 'freeForm'

@@ -8,7 +8,7 @@ import {
 } from './ribbon'
 import { drawDistanceLabel, formatDistanceLabel } from './drawDistanceLabel'
 import { drawShineTrail, shinePhase } from './drawShine'
-import { sourceDims, type EffectDrawer, type GeometryContext } from './types'
+import { sourceDims, type DrawContext, type EffectDrawer } from './types'
 import {
   fieldMToCanvas,
   localGroundScale,
@@ -175,8 +175,8 @@ export const drawArc3d: EffectDrawer<Arc3dEffect> = (ctx, effect, dctx) => {
  */
 export function sampleArc3dPx(
   effect: Arc3dEffect,
-  ctx: Pick<GeometryContext, 'dims' | 'calibration' | 'source'> &
-    Partial<Pick<GeometryContext, 'video'>>
+  ctx: Pick<DrawContext, 'dims' | 'calibration' | 'source'> &
+    Partial<Pick<DrawContext, 'video'>>
 ): {
   apex: [number, number][]
   ground: [number, number][]

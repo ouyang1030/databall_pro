@@ -129,6 +129,30 @@ preview it was designed in, and a quarter in 4K.
 - `hitTestEffects` takes canvas pixels and converts, so descriptors' `hitTest`
   gets the same `dims` as `draw`.
 
+### On the pitch: `groundMs`
+
+A drawing keeps its spot of the pitch while the camera moves
+(`lib/groundLock.ts`). It stores its positions on the picture, as ever, and in
+`groundMs` the time of the frame they lie on. For another frame each position
+goes through the calibration of its own frame onto the pitch and through that of
+the frame on screen back onto the picture. So on its own frame a drawing is
+exactly where it was put, correcting the calibration needs no migration, and a
+clip without a calibration shows every drawing where it was drawn.
+
+- `GROUND_LOCK` says which kinds are locked when they are drawn, which only on
+  request (Text) and which never. **Lock to pitch** in the properties sets and
+  clears `groundMs`; either way the drawing stays where it is on that frame.
+- `placeOnFrame` (`lib/drawnGeometry.ts`) resolves a drawing for the frame on
+  screen, a followed player first. The draw loop, hit testing, the bar and the
+  handles all use it. A change to a locked drawing starts with `takeToFrame`,
+  because its stored positions may belong to a frame where the camera looked
+  elsewhere.
+- Zones and terrain lines that older builds stored in metres (`pointsField`,
+  `aField`, `bField`) are still read; moving one stores it with `groundMs`.
+- Against the picture's own motion on six Ajax clips the lock is off by a
+  median of 4 to 5 px within five seconds. A drawing left on the screen is off
+  by 43 px after one second and 193 px after five.
+
 ### Layers: ground, players, labels, floating
 
 `paintEffectLayers` (`drawers/effectLayers.ts`) paints a frame's effects as
@@ -229,10 +253,15 @@ Most tiles are **auto-derived** from `TOOLS` by category. Exceptions in
   dots on the next frame. The export path never draws these affordances.
 - The floating check action hands back to Select and clears selection so the
   operation row closes. New Man Marking pairs persist two static foot snapshots
-  and use the standard confirm/follow/duration/delete row; follow promotes both
+  and use the standard row; follow promotes both
   saved track ids to dynamic anchors, while disabling it snapshots the current
   feet into a hold. Missing `tracking` stays dynamic for old-project
   compatibility.
+- The bar over a selected drawing changes that drawing only: its look
+  (`EffectProperties`, one `case` per kind), when it shows (`EffectTime`) and its
+  entrance. The settings in the right panel are those of the tool, for what is
+  drawn next. Both use the rows in `components/lookControls.tsx`. The settings
+  open beside the bar, so the drawing stays in view, and do not move with it.
 - Zone, Linked Rings, Formation Area and an in-progress Man Marking selection
   share the same top-centre Enter/Escape completion hint after the first point
   or player is chosen.
@@ -485,7 +514,9 @@ proxy rather than competing with the player for the original.
 | Picture of an export frame  | `telestration/export/burnInSourceFrame.ts`                                |
 | Players in front of effects | `vfx/drawers/occlusion.ts`, `vfx/lib/occluderMatte.ts`                    |
 | Paused animation demand     | `vfx/lib/pausedAnimation.ts`                                              |
+| Bar over a drawing          | `vfx/components/EffectActionToolbar.tsx`, `EffectProperties.tsx`          |
 | Dynamic toolbar geometry    | `vfx/lib/effectToolbarGeometry.ts`                                        |
+| Drawings kept on the pitch  | `vfx/lib/groundLock.ts`, `vfx/lib/drawnGeometry.ts`                       |
 | Spotlight beam entrance     | `vfx/drawers/drawSpotlightBeam.ts`                                        |
 | Spotlight player trails     | `vfx/lib/spotlightTrail.ts`, `vfx/drawers/drawSpotlightTrail.ts`          |
 | Arrow styling / shine       | `vfx/lib/arrowStyle.ts`, `drawers/drawShine.ts`                           |

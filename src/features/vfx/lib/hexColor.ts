@@ -54,6 +54,19 @@ export function parseRgb(color: string): [number, number, number] | null {
   return [Number(m[1]), Number(m[2]), Number(m[3])]
 }
 
+/** `hex` with the alpha `color` has: a drawing in another colour, as see-through
+ *  as before. */
+export function recolored(color: string, hex: string): string {
+  const alpha = /^rgba\(.*[,\s/]([\d.]+)\s*\)$/i.exec(color.trim())?.[1]
+  return alpha === undefined ? hex : colorWithAlpha(hex, Number(alpha))
+}
+
+/** Whether two colours are the same but for their alpha. */
+export function sameRgb(a: string, b: string): boolean {
+  const [x, y] = [parseRgb(a), parseRgb(b)]
+  return x !== null && y !== null && x.every((v, i) => v === y[i])
+}
+
 /**
  * Re-alpha any hex / rgb() / rgba() colour to `rgba(r, g, b, a)`. Unlike
  * {@link colorWithAlpha} this also re-alphas an existing rgba string (whose

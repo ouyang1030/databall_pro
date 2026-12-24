@@ -27,10 +27,17 @@ export function nearestWidthKey(width: number): ArrowWidthKey {
   return best.key
 }
 
+const SHAFT_M_PER_WIDTH = 0.13
+
 /**
  * Map an arrow width preset to the lob arrow's pitch-metre shaft width, so the
  * three arrow tools share one width control. Kept in a legible band.
  */
 export function widthToShaftM(width: number): number {
-  return Math.min(Math.max(width * 0.13, 0.3), 1.1)
+  return Math.min(Math.max(width * SHAFT_M_PER_WIDTH, 0.3), 1.1)
+}
+
+/** The width that gives a lob of this shaft, to show which one it has. */
+export function shaftMToWidth(shaftWidthM: number): number {
+  return shaftWidthM / SHAFT_M_PER_WIDTH
 }

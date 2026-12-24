@@ -1,147 +1,86 @@
 import { useVfxStore } from '@/shared/stores/vfxStore'
+import type { GeometryContext } from '@/features/vfx/drawers/types'
 import { chainFollowNodes } from '@/features/vfx/lib/chainFollow'
+import { onThePitch } from '@/features/vfx/lib/groundLock'
 import { zoneFollowVertices } from '@/features/vfx/lib/zoneFollow'
 import { isChainEffect } from '@/features/vfx/lib/effectClassify'
 import { hitTestPlayerAt, primaryAnchor } from '@/features/vfx/lib/trackAnchor'
-import type {
-  Detection,
-  FormationAreaEffect,
-  LinkedRingsEffect,
-  Vec2Norm,
-  VfxEffect,
-  ZoneEffect,
-} from '@/features/vfx/types'
+import type { Detection, VfxEffect } from '@/features/vfx/types'
 
-/**
- * Flip a node chain (linked rings / formation area) between following and
- * static and report whether it ended up bound to anyone. The chain has no
- * single anchor, so this is its equivalent of `bindEffectToTrack`: every node
- * standing on a player pins to them, from `atMs` on.
- */
-export function applyChainFollow(
-  effect: LinkedRingsEffect | FormationAreaEffect,
-  detections: readonly Detection[] | undefined,
-  follow: boolean,
+/** What a follow is switched on or off by. */
+export interface FollowFrame {
+  /** Where drawings and players are on the frame on screen. */
+  geometry: GeometryContext
+  /** Source time of that frame. */
   atMs: number | undefined
-): boolean {
-  const nodes = chainFollowNodes(effect, detections, follow)
-  useVfxStore.getState().setChainNodeTracks(effect.id, nodes, atMs)
-  return nodes.some(n => n.trackId !== undefined)
 }
 
-/** Zone equivalent of chain follow: bind/release every polygon vertex instead
- * of translating the whole area from its first point. */
-export function applyZoneFollow(
-  effect: ZoneEffect,
-  detections: readonly Detection[] | undefined,
+/**
+ * Flip a chain (linked rings / formation area) or a Zone between following and
+ * static and report whether it ended up bound to anyone. These have no single
+ * anchor, so this is their equivalent of `bindEffectToTrack`: every point with a
+ * player under it pins to them, from this frame on.
+ */
+export function applyPointFollow(
+  effect: VfxEffect,
   follow: boolean,
-  atMs: number | undefined,
-  trackAnchorAt?: (
-    trackId: number
-  ) => { feet: Vec2Norm; opacity: number } | null,
-  displayedPoints?: readonly Vec2Norm[]
+  { geometry, atMs }: FollowFrame
 ): boolean {
-  const next = zoneFollowVertices(
-    effect,
-    detections,
-    follow,
-    trackAnchorAt,
-    displayedPoints
-  )
-  useVfxStore
-    .getState()
-    .setZonePointTracks(effect.id, next.points, next.pointTrackIds, atMs)
-  return next.pointTrackIds.some(trackId => trackId !== null)
+  const { detections, trackAnchorAt } = geometry
+  const here = onThePitch(effect, geometry)
+  const store = useVfxStore.getState()
+  if (here?.kind === 'zone') {
+    const { points, pointTrackIds } = zoneFollowVertices(
+      here,
+      detections,
+      follow,
+      trackAnchorAt
+    )
+    store.setZonePointTracks(effect.id, points, pointTrackIds, atMs)
+    return pointTrackIds.some(trackId => trackId !== null)
+  }
+  if (here && isChainEffect(here)) {
+    const nodes = chainFollowNodes(here, detections, follow, trackAnchorAt)
+    store.setChainNodeTracks(effect.id, nodes, atMs)
+    return nodes.some(node => node.trackId !== undefined)
+  }
+  return false
 }
 
 /** How long to wait for tracking frames to reach the panel before giving up on
  *  a multi-anchor bind. Binding runs the instant an AI job reports ready, which can
  *  beat the frames themselves into the detection buffer. */
-const CHAIN_BIND_TIMEOUT_MS = 3000
+const BIND_TIMEOUT_MS = 3000
 
 /**
- * Pin a chain's nodes as soon as tracking data for the current frame exists,
- * then report whether anything bound. Without the wait, binding right after an
- * AI job finishes reads an empty buffer, leaves every node static, and looks
- * exactly like "the follow button did nothing".
+ * Pin the points of a chain or a Zone as soon as tracking data for the frame on
+ * screen exists, then report whether anything bound. Without the wait, binding
+ * right after an AI job finishes reads an empty buffer, leaves every point
+ * static, and looks exactly like "the follow button did nothing".
+ *
+ * The returned function gives up without a report: the caller is switching clips
+ * or unmounting, so there is nothing to bind and nobody to tell.
  */
-export function bindChainWhenReady(
+export function bindPointsWhenReady(
   effectId: string,
-  detectionsNow: () => readonly Detection[] | undefined,
-  atMs: number | undefined,
+  frameNow: () => FollowFrame,
   onDone: (bound: boolean) => void
 ): () => void {
-  const deadline = Date.now() + CHAIN_BIND_TIMEOUT_MS
-  let timer: number | null = null
-  let cancelled = false
+  const deadline = Date.now() + BIND_TIMEOUT_MS
+  let timer: number | undefined
   const attempt = () => {
-    if (cancelled) return
     const effect = useVfxStore.getState().effects.find(e => e.id === effectId)
-    if (!effect || !isChainEffect(effect)) {
+    const frame = frameNow()
+    if (effect && frame.geometry.detections.length > 0) {
+      onDone(applyPointFollow(effect, true, frame))
+    } else if (!effect || Date.now() >= deadline) {
       onDone(false)
-      return
+    } else {
+      timer = window.setTimeout(attempt, 150)
     }
-    const detections = detectionsNow()
-    if (detections && detections.length > 0) {
-      onDone(applyChainFollow(effect, detections, true, atMs))
-      return
-    }
-    if (Date.now() >= deadline) {
-      onDone(false)
-      return
-    }
-    timer = window.setTimeout(attempt, 150)
   }
   attempt()
-  // Cancel abandons the retry silently (no onDone) — the caller is switching
-  // clips or unmounting, so there's nothing to bind and nothing to report.
-  return () => {
-    cancelled = true
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
-  }
-}
-
-/** Wait for detections, then bind every Zone vertex to the player standing
- * under it. This mirrors `bindChainWhenReady` for Formation Area. */
-export function bindZoneWhenReady(
-  effectId: string,
-  detectionsNow: () => readonly Detection[] | undefined,
-  atMs: number | undefined,
-  onDone: (bound: boolean) => void
-): () => void {
-  const deadline = Date.now() + CHAIN_BIND_TIMEOUT_MS
-  let timer: number | null = null
-  let cancelled = false
-  const attempt = () => {
-    if (cancelled) return
-    const effect = useVfxStore.getState().effects.find(e => e.id === effectId)
-    if (!effect || effect.kind !== 'zone') {
-      onDone(false)
-      return
-    }
-    const detections = detectionsNow()
-    if (detections && detections.length > 0) {
-      onDone(applyZoneFollow(effect, detections, true, atMs))
-      return
-    }
-    if (Date.now() >= deadline) {
-      onDone(false)
-      return
-    }
-    timer = window.setTimeout(attempt, 150)
-  }
-  attempt()
-  // Cancel abandons the retry silently (no onDone) — see bindChainWhenReady.
-  return () => {
-    cancelled = true
-    if (timer !== null) {
-      clearTimeout(timer)
-      timer = null
-    }
-  }
+  return () => window.clearTimeout(timer)
 }
 
 /** Max distance (normalized) from an effect's anchor to a player's bbox centre
@@ -155,10 +94,10 @@ const FOLLOW_BIND_RADIUS = 0.09
  *  click even when the mark sits just outside a tight detection box. */
 export function followTargetUnder(
   effect: VfxEffect,
-  detections: readonly Detection[] | undefined
+  detections: readonly Detection[]
 ): number | null {
   const anchor = primaryAnchor(effect)
-  if (!anchor || !detections) return null
+  if (!anchor) return null
   const contained = hitTestPlayerAt(detections, anchor)
   if (contained?.trackId != null) return contained.trackId
   let best: number | null = null

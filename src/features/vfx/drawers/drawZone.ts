@@ -3,7 +3,6 @@ import i18n from '@/i18n/config'
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { Vec2Norm, ZoneEffect, ZoneFillStyle } from '../types'
 import { isDynamicEffect } from '../lib/effectClassify'
-import { fieldMToCanvas, type Homography } from '../lib/projection'
 import {
   closedDistanceSegments,
   drawSegmentDistanceLabels,
@@ -49,26 +48,13 @@ export interface ResolvedZoneVertices {
   opacity: number
 }
 
-/** Resolve grass-locked static points, then independently replace every bound
- * vertex with the exact-time feet of its player. */
+/** The vertices, every bound one replaced with the exact-time feet of its
+ * player. */
 export function resolveZoneVertices(
   effect: ZoneEffect,
-  dctx: GeometryContext
+  dctx: Pick<GeometryContext, 'detections' | 'trackAnchorAt'>
 ): ResolvedZoneVertices {
-  const src = sourceDims(dctx)
-  let points: readonly Vec2Norm[] = effect.points
-  if (effect.pointsField && dctx.calibration && src && src.width > 0) {
-    const invH = dctx.calibration.inverseHomography as Homography
-    const projected: Vec2Norm[] = []
-    for (const m of effect.pointsField) {
-      const c = fieldMToCanvas(m, invH, src, dctx.dims)
-      if (!c) continue
-      // strokeZone works in normalized space, so map canvas px back to [0,1].
-      projected.push([c[0] / dctx.dims.width, c[1] / dctx.dims.height])
-    }
-    if (projected.length === effect.points.length) points = projected
-  }
-
+  const { points } = effect
   if (
     !effect.pointTrackIds ||
     effect.pointTrackIds.length !== effect.points.length

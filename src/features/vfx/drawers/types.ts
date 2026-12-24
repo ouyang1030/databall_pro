@@ -21,6 +21,7 @@
 import type { VideoOverlayDimensions } from '../components/VideoOverlay'
 import type { FieldCalibration } from '@/lib/bindings'
 import type { Detection, VfxEffect } from '../types'
+import type { PictureMap } from '../lib/groundLock'
 import type { PlacedPlate } from '../lib/playerPlate'
 import type { TrackFollowAnchor } from '../lib/trackFollow'
 import type { SpotlightTrailSegment } from '../lib/spotlightTrail'
@@ -69,6 +70,9 @@ export interface DrawContext {
    *  the homography pair; future pitch-aware tools (offside line,
    *  carpet zone) read it the same way. */
   calibration: FieldCalibration | null
+  /** Where the picture of the frame at `sourceMs` is on this one, for drawings
+   *  locked to the pitch. Null while the clip is not calibrated. */
+  pictureMapFrom?: (sourceMs: number) => PictureMap | null
   /** Tracked detections for the current frame. Effects that anchor to a
    *  player by `trackId` (e.g. the man-marking pair) look up feet here.
    *  Empty when there's no tracking data for this frame. */
@@ -129,7 +133,12 @@ export interface DrawContext {
  */
 export type GeometryContext = Pick<
   DrawContext,
-  'dims' | 'calibration' | 'source' | 'video' | 'detections' | 'trackAnchorAt'
+  | 'calibration'
+  | 'source'
+  | 'video'
+  | 'pictureMapFrom'
+  | 'detections'
+  | 'trackAnchorAt'
 > &
   Partial<Pick<DrawContext, 'currentMs'>>
 

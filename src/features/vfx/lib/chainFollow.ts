@@ -6,11 +6,12 @@ import type {
   FormationAreaEffect,
   LinkedRingNode,
   LinkedRingsEffect,
+  Vec2Norm,
 } from '../types'
 
 /**
  * The node list a chain effect (linked rings / formation area) should get when
- * its follow toggle flips.
+ * its follow toggle flips. `effect` is the chain as it is on this frame.
  *
  * Turning follow ON pins every node that currently sits on a detected player —
  * a chain has no single anchor, so the whole chain binds at once.
@@ -20,13 +21,16 @@ import type {
  */
 export function chainFollowNodes(
   effect: LinkedRingsEffect | FormationAreaEffect,
-  detections: readonly Detection[] | undefined,
-  follow: boolean
+  detections: readonly Detection[],
+  follow: boolean,
+  trackAnchorAt?: (
+    trackId: number
+  ) => { feet: Vec2Norm; opacity: number } | null
 ): LinkedRingNode[] {
-  const centers = resolveRingCenters(effect.nodes, detections ?? [])
+  const centers = resolveRingCenters(effect.nodes, detections, trackAnchorAt)
   return effect.nodes.map((node, i) => {
     const center = centers[i] ?? node.center
-    if (!follow || !detections) return { center }
+    if (!follow) return { center }
     const player = hitTestPlayerAt(detections, center)
     return player?.trackId !== undefined
       ? { center: detectionFeet(player), trackId: player.trackId }

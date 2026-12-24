@@ -995,12 +995,15 @@ describe('versioned effect payload', () => {
     expect(parseEffectPayload({ effect })).toBeNull()
   })
 
-  it('loads a position dragged slightly off-frame, not one far outside it', () => {
+  it('loads a position off the picture, not one out of reach of the lock', () => {
     // Drags were not clamped before; an arrow pushed against the edge was
     // saved with an end past it and then rejected on every load.
     const offFrame = { ...effect, end: [1.08, 0.5] as [number, number] }
     expect(parseEffect(offFrame)).toEqual(offFrame)
-    expect(parseEffect({ ...effect, end: [5, 0.5] })).toBeNull()
+    // A drawing on the pitch leaves the picture with the camera.
+    const panned = { ...effect, end: [5, 0.5] as [number, number] }
+    expect(parseEffect(panned)).toEqual(panned)
+    expect(parseEffect({ ...effect, end: [50, 0.5] })).toBeNull()
   })
 })
 
@@ -1017,10 +1020,11 @@ describe('parseEffect — cross-field invariants', () => {
   it('rejects invalid time ranges, coordinates and tracking ids', () => {
     expect(parseEffect({ ...arrow, startMs: -1 })).toBeNull()
     expect(parseEffect({ ...arrow, startMs: 200, endMs: 100 })).toBeNull()
-    // Positions get a band of slack for effects dragged off-frame by older
-    // builds; far outside it is corruption.
-    expect(parseEffect({ ...arrow, start: [-1.01, 0] })).toBeNull()
+    expect(parseEffect({ ...arrow, start: [-50, 0] })).toBeNull()
     expect(parseEffect({ ...arrow, start: [0, Number.NaN] })).toBeNull()
+    expect(parseEffect({ ...arrow, groundMs: 1200.5 })).not.toBeNull()
+    expect(parseEffect({ ...arrow, groundMs: -1 })).toBeNull()
+    expect(parseEffect({ ...arrow, groundMs: '0' })).toBeNull()
     expect(parseEffect({ ...arrow, trackId: 1.5 })).toBeNull()
     expect(parseEffect({ ...arrow, trackId: 1, holdId: 'h1' })).toBeNull()
   })

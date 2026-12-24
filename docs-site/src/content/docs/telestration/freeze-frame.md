@@ -11,8 +11,7 @@ description: 'Stop the video on a frame and explain it with drawings.'
 3. Play the clip. It stops on the frame, shows the drawings, and then goes on. Press `Space`
    during the freeze to stay there.
 
-To make the freeze longer or shorter, select one of its drawings and click the clock,
-**Display duration**. To remove the freeze, delete its drawings.
+To remove the freeze, delete its drawings.
 
 Blue dots on the timeline mark the drawings. Click one to go to its frame.
 
@@ -21,6 +20,18 @@ moves with the video and leaves the freeze. A **Timer** and a **Player tag** nev
 one, and the timer does not count it.
 
 The exported video is longer than the clip by its freezes. They have no sound.
+
+## Choose when a drawing shows
+
+Select a drawing and click the clock, **Display time**:
+
+| Setting                 | Effect                                                                                 |
+| ----------------------- | -------------------------------------------------------------------------------------- |
+| **This freeze only**    | The drawing disappears at the end of the freeze                                        |
+| **Freeze + afterwards** | It stays while the video goes on, for the seconds in **After the freeze (s)**          |
+| **Whole clip**          | It leaves the freeze and shows in the whole clip, or from **Start (s)** to **End (s)** |
+| **Freeze duration (s)** | How long the freeze is, for all its drawings                                           |
+| **Current time**        | Fills in the time of the frame on screen                                               |
 
 ## Show drawings one after another
 

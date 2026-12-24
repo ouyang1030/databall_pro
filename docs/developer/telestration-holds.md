@@ -79,7 +79,14 @@ EnterSpec { kind: 'none'|'auto'|'fade', durationMs, delayMs }
   drawing, later commits on that displayed frame reuse the existing hold.
 - Effect visibility: `holdId` only → visible during its hold (and while
   paused on the hold's frame, for editing); `holdId` + time window →
-  "hold + afterwards"; neither → legacy whole-clip/window behaviour.
+  "hold + afterwards"; neither → the whole clip, or the effect's own window.
+  **Display time** in the bar over a drawing (`components/EffectTime.tsx`)
+  offers these three through `setFreezeScope` and sets the numbers. What moves
+  with the video cannot be on a hold (`canFreeze`): a Timer and everything that
+  follows a player.
+- `startMs` and `endMs` are frame times, like `sourceMs`. A paused video stands
+  a little after its frame's PTS, so `drawFrame` shows an effect that is visible
+  at either time: one that ends on the frame on screen does not vanish there.
 
 ## Entrance animations (the third clock consumer)
 
@@ -124,14 +131,13 @@ that receive a default (`auto` at the kind's native duration, delayed by
 Formation Area, Vision Cone, a Man Marking snapshot) — so the sequence is the
 default behaviour of the freeze workflow without any UI step.
 
-## Leaving with the freeze
+## Leaving
 
-A drawing that exists only during its freeze fades over the freeze's last 250 ms
-(at most a quarter of it) instead of vanishing on the frame the video moves
-again. `holdExitAlpha` (`lib/holdExit.ts`) is evaluated on the same presentation
-clock as the entrances, in preview and export. A drawing that stays visible after
-the freeze is not faded, and neither is anything while the frame is paused for
-editing.
+A drawing fades over its last 250 ms (at most a quarter of its time) instead of
+vanishing from one frame to the next: at the end of its freeze when it exists
+only there, otherwise at its `endMs`. `exitAlpha` (`lib/exitFade.ts`) is evaluated
+on the same presentation clock as the entrances, in preview and export. Nothing
+fades while the frame is paused for editing, or at the end of the clip.
 
 ## Playback source handover
 

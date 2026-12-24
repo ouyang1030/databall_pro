@@ -22,6 +22,15 @@ export function isDynamicEffect(effect: VfxEffect): boolean {
 }
 
 /**
+ * Whether the effect can belong to a freeze: it stands still like the picture.
+ * One that follows a player is on the real timeline, and so is a Timer, running
+ * or not: it counts source time, which a freeze stops.
+ */
+export function canFreeze(effect: VfxEffect): boolean {
+  return effect.kind !== 'timer' && !isDynamicEffect(effect)
+}
+
+/**
  * Whether the effect is a node chain (linked rings / formation area). These
  * bind per node rather than through one anchor, so the toolbar's follow action
  * pins every node at once instead of taking the single-track path.

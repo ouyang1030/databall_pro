@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import type { FrameIndex } from '@/lib/bindings'
 import { useVfxStore } from '@/shared/stores/vfxStore'
 import { useVfxToolStore } from '@/shared/stores/vfxToolStore'
+import { useVideoDurationMs } from '../hooks/useVideoDurationMs'
 import { cachedThumbnail, captureThumbnail } from '../lib/frameThumbnail'
 import { adjacentFrameTime } from '../lib/frameNav'
 import type { FieldPosition } from '../lib/fieldPosition'
@@ -44,25 +45,6 @@ const MAX_ZOOM_PX_PER_SEC = 200
 const DRAWING_DOT_MATCH_EPSILON_MS = 5
 /** Keeps the centred frame-zero dot/playhead inside the scroll surface. */
 export const TIMELINE_LEADING_GUTTER_PX = 6
-
-function useVideoDurationMs(video: HTMLVideoElement | null): number | null {
-  return useSyncExternalStore(
-    callback => {
-      if (!video) return noop
-      video.addEventListener('loadedmetadata', callback)
-      video.addEventListener('durationchange', callback)
-      return () => {
-        video.removeEventListener('loadedmetadata', callback)
-        video.removeEventListener('durationchange', callback)
-      }
-    },
-    () => {
-      if (!video) return null
-      return Number.isFinite(video.duration) ? video.duration * 1000 : null
-    },
-    () => null
-  )
-}
 
 /**
  * Tick interval (seconds) chosen by zoom only — mirrors the simple

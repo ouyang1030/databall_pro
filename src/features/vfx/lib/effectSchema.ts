@@ -41,6 +41,7 @@ import type {
   ZoneEffect,
 } from '../types'
 import { MAX_ENTER_DELAY_MS, MAX_ENTER_DURATION_MS } from './enterAnimation'
+import { MAX_OFF_PICTURE } from './groundLock'
 import { isTrackedPlayerRingStyle } from './trackedPlayerRing'
 import { clampHoldDurationMs } from './presentationTime'
 
@@ -110,26 +111,19 @@ function isUnitVec2(value: unknown): value is Vec2Norm {
 }
 
 /**
- * How far outside the frame a stored *position* may lie and still load.
- *
- * Positions are normalized to the frame, but a point can legitimately sit a
- * little off it: dragging a whole effect used to translate it without
- * clamping (`translateEffect` clamps now), so an arrow pulled against the
- * frame edge was saved with one end past it. The strict unit check then
- * rejected the row on the next load — the effect vanished, and deleting the
- * last visible effect afterwards cleared the row for good. Off-frame points
- * just draw off-frame; anything beyond this band is corruption, not a drag.
- * Sizes and anchors (`cutoutSize`, `cutoutAnchor`) stay strictly unit.
+ * Whether a stored *position* is one the app can have written. Positions are
+ * normalized to the frame, but a point can legitimately sit off it: a drawing
+ * locked to the pitch goes out of the picture with the camera, and an older
+ * version did not stop a drag at the edge. The strict unit check once rejected
+ * such a row on the next load — the effect vanished, and deleting the last
+ * visible effect afterwards cleared the row for good. Off-frame points just draw
+ * off-frame; anything beyond the reach of the lock is corruption. Sizes and
+ * anchors (`cutoutSize`, `cutoutAnchor`) stay strictly unit.
  */
-const POSITION_SLACK = 1
-
 function isPositionVec2(value: unknown): value is Vec2Norm {
   return (
     isFiniteVec2(value) &&
-    value[0] >= -POSITION_SLACK &&
-    value[0] <= 1 + POSITION_SLACK &&
-    value[1] >= -POSITION_SLACK &&
-    value[1] <= 1 + POSITION_SLACK
+    value.every(axis => axis >= -MAX_OFF_PICTURE && axis <= 1 + MAX_OFF_PICTURE)
   )
 }
 
@@ -193,6 +187,12 @@ function hasValidBaseShape(o: Record<string, unknown>): boolean {
     isFiniteNumber(o.startMs) &&
     isFiniteNumber(o.endMs) &&
     o.endMs < o.startMs
+  ) {
+    return false
+  }
+  if (
+    o.groundMs !== undefined &&
+    (!isFiniteNumber(o.groundMs) || o.groundMs < 0)
   ) {
     return false
   }

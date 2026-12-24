@@ -1,10 +1,6 @@
 import type { TerrainLineEffect } from '../types'
-import { sourceDims, type EffectDrawer, type GeometryContext } from './types'
-import {
-  fieldMToCanvas,
-  normToFieldM,
-  type Homography,
-} from '../lib/projection'
+import { sourceDims, type EffectDrawer } from './types'
+import { fieldMToCanvas, type Homography } from '../lib/projection'
 import { withAlpha } from '../lib/hexColor'
 
 /** Shadow veil darkening the pitch beyond the line. It fades with distance
@@ -49,11 +45,6 @@ function pitchPolygon(
  * spill onto the stands), and the darkened side is chosen away from the pitch
  * centre; without calibration it falls back to darkening the half-frame away
  * from the frame centre.
- *
- * Endpoint source, in order of preference: stored `aField`/`bField`
- * (grass-locked, captured at commit) → derived live from the screen points
- * through the current calibration → the plain screen points when there is no
- * calibration (so it stays visible if drawn before calibrating).
  */
 export const drawTerrainLine: EffectDrawer<TerrainLineEffect> = (
   ctx,
@@ -64,7 +55,8 @@ export const drawTerrainLine: EffectDrawer<TerrainLineEffect> = (
   const src = sourceDims(dctx)
   const reveal = Math.min(Math.max(dctx.reveal ?? 1, 0), 1)
 
-  const [[ax, ay], [bx, by]] = terrainLineDrawnEndpointsPx(effect, dctx)
+  const [ax, ay] = [effect.a[0] * dims.width, effect.a[1] * dims.height]
+  const [bx, by] = [effect.b[0] * dims.width, effect.b[1] * dims.height]
 
   // Pitch clip polygon + the reference "inside" point used to choose the shaded
   // side. Both come from the calibration (field detection); default to the
@@ -173,35 +165,4 @@ export const drawTerrainLine: EffectDrawer<TerrainLineEffect> = (
   ctx.lineTo(lineBx, lineBy)
   ctx.stroke()
   ctx.restore()
-}
-
-/**
- * Where a terrain line's endpoints are drawn this frame, in canvas pixels:
- * its field-metre endpoints (stored, or derived from the screen points)
- * projected through the current calibration, or the stored screen points when
- * there is none. The drawer, the selection handles and the hit-test share it,
- * so under a moving camera all three agree on where the line is.
- */
-export function terrainLineDrawnEndpointsPx(
-  effect: TerrainLineEffect,
-  dctx: Pick<GeometryContext, 'dims' | 'calibration' | 'source' | 'video'>
-): [[number, number], [number, number]] {
-  const { calibration, dims } = dctx
-  const src = sourceDims(dctx)
-  const screen = (p: readonly [number, number]): [number, number] => [
-    p[0] * dims.width,
-    p[1] * dims.height,
-  ]
-  if (!calibration || !src || src.width <= 0 || src.height <= 0) {
-    return [screen(effect.a), screen(effect.b)]
-  }
-  const homography = calibration.homography as Homography
-  const invH = calibration.inverseHomography as Homography
-  const aM =
-    effect.aField ?? normToFieldM(effect.a, homography, src) ?? undefined
-  const bM =
-    effect.bField ?? normToFieldM(effect.b, homography, src) ?? undefined
-  const aC = aM ? fieldMToCanvas(aM, invH, src, dims) : null
-  const bC = bM ? fieldMToCanvas(bM, invH, src, dims) : null
-  return aC && bC ? [aC, bC] : [screen(effect.a), screen(effect.b)]
 }

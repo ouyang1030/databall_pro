@@ -27,10 +27,10 @@ function drawEndpointHandle(
 }
 
 /** Where the lob height handle sits (the arc peak), or null when the clip
- *  isn't calibrated. Shared by drawSelection and the panel's drag hit-test. */
+ *  isn't calibrated. Shared by drawSelection and `dragHandleAt`. */
 export function arc3dHeightHandle(
   effect: Arc3dEffect,
-  dctx: DrawContext
+  dctx: Pick<DrawContext, 'dims' | 'calibration' | 'source' | 'video'>
 ): { apex: [number, number]; groundMid: [number, number] } | null {
   const apex = computeArc3dApex(
     effect.start,

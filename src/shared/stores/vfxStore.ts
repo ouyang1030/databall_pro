@@ -3,11 +3,15 @@ import { devtools } from 'zustand/middleware'
 
 import { colorWithAlpha } from '@/features/vfx/lib/hexColor'
 import { DEFAULT_ARROW_WIDTH } from '@/features/vfx/lib/arrowStyle'
-import { isDynamicEffect } from '@/features/vfx/lib/effectClassify'
+import { canFreeze, isDynamicEffect } from '@/features/vfx/lib/effectClassify'
 import {
   defaultEnterFor,
   nextStaggerDelayMs,
 } from '@/features/vfx/lib/enterAnimation'
+import {
+  isLockedToGround,
+  locksToGroundByDefault,
+} from '@/features/vfx/lib/groundLock'
 import { translateEffect } from '@/features/vfx/lib/moveEffect'
 import {
   clampHoldDurationMs,
@@ -15,6 +19,7 @@ import {
 } from '@/features/vfx/lib/presentationTime'
 import { DEFAULT_SPOTLIGHT_TRAIL_DURATION_MS } from '@/features/vfx/lib/spotlightTrail'
 import { DEFAULT_TRACKED_PLAYER_RING_STYLE } from '@/features/vfx/lib/trackedPlayerRing'
+import { isEffectVisibleAt } from '@/features/vfx/types'
 import type {
   ArrowEffect,
   ArrowHead,
@@ -265,6 +270,23 @@ export interface VfxDefaults {
 
 const MAX_HISTORY = 50
 
+/** The frame a drawing is committed on. */
+export interface DrawnOn {
+  /** Source time of that frame. A drawing on the pitch keeps the place it has
+   *  there (`lib/groundLock.ts`). Defaults to `holdAtMs`. */
+  groundMs?: number
+  /** Set while the video is paused, to the same frame: the drawing joins the
+   *  freeze on it, or a new one of `defaults.defaultHoldMs`. */
+  holdAtMs?: number
+}
+
+/** When a drawing that follows nobody shows: only while the video stands still
+ *  on its frame, for some time after that too, or as long as the clip runs. */
+export type FreezeScope = 'hold' | 'holdAndAfter' | 'clip'
+
+/** How long a drawing stays after its freeze until its end is set. */
+export const DEFAULT_AFTER_HOLD_MS = 5000
+
 interface VfxActions {
   setTool: (tool: VfxToolKind) => void
   /** Replace the effects list wholesale. Used by the persistence hook to
@@ -275,13 +297,9 @@ interface VfxActions {
   /** Hydrate hold segments from persistence. NOT historised — it runs right
    *  after `setEffects` on clip load and must not create an undo step. */
   setHolds: (holds: HoldSegment[]) => void
-  /**
-   * Commit an effect. With `holdAtMs` set (the paused frame's source ms,
-   * snapped to a frame PTS), the effect joins the existing hold at that
-   * frame or spawns a new one of `defaults.defaultHoldMs` — effect + hold
-   * land in ONE history snapshot so a single ⌘Z reverts the whole gesture.
-   */
-  addEffect: (effect: VfxEffect, opts?: { holdAtMs?: number }) => void
+  /** Commit an effect. The effect and the hold it may bring along land in ONE
+   *  history snapshot, so a single ⌘Z reverts the whole gesture. */
+  addEffect: (effect: VfxEffect, on?: DrawnOn) => void
   /** Bind an effect to a player, starting the follow at `atMs`. */
   bindEffectToTrack: (id: string, trackId: number, atMs?: number) => void
   /**
@@ -316,6 +334,9 @@ interface VfxActions {
     snapshot: Pick<ManMarkEffect, 'defenderCenter' | 'attackerCenter'>,
     atMs: number
   ) => void
+  /** Change when a still drawing shows. `atMs` is the frame on screen, where one
+   *  that had no freeze gets it. */
+  setFreezeScope: (id: string, scope: FreezeScope, atMs: number) => void
   /** Change a hold's duration. Historised (spec: hold edits are undoable). */
   updateHoldDuration: (id: string, holdDurationMs: number) => void
   /** Delete a hold AND its attached effects as one undoable operation. */
@@ -339,28 +360,21 @@ interface VfxActions {
   startZone: () => void
   addZonePoint: (point: Vec2Norm, trackId?: number) => void
   setZoneCursor: (cursor: Vec2Norm | null) => void
-  /** Commit the in-progress polygon. `pointsField` (pitch metres, one per
-   *  vertex) is captured by the caller when the clip is calibrated so the zone
-   *  can lock to the grass; omitted for an uncalibrated clip. `holdAtMs`
-   *  attaches the zone to the paused frame's hold, like `addEffect`. */
-  commitZone: (
-    pointsField?: readonly (readonly [number, number])[],
-    holdAtMs?: number
-  ) => void
+  /** Commit the in-progress polygon (needs ≥3 points). */
+  commitZone: (on?: DrawnOn) => void
   cancelZone: () => void
   /** Begin a linked-rings chain (clears any prior draft). */
   startLinkedRings: () => void
   /** Append a node to the in-progress chain (starts one if none). */
   addLinkedRingNode: (node: LinkedRingNode) => void
   setLinkedRingsCursor: (cursor: Vec2Norm | null) => void
-  /** Commit the chain as a `linkedRings` effect (needs ≥2 nodes). `holdAtMs`
-   *  attaches it to the paused frame's hold, like `addEffect`. */
-  commitLinkedRings: (holdAtMs?: number) => void
+  /** Commit the chain as a `linkedRings` effect (needs ≥2 nodes). */
+  commitLinkedRings: (on?: DrawnOn) => void
   /** Commit the same node chain as a filled `formationArea` (needs ≥3 nodes). */
-  commitFormationArea: (holdAtMs?: number) => void
+  commitFormationArea: (on?: DrawnOn) => void
   /** Commit the first three chain points as a static `visionCone`
    *  (apex, left, right). */
-  commitVisionCone: (holdAtMs?: number) => void
+  commitVisionCone: (on?: DrawnOn) => void
   cancelLinkedRings: () => void
   setDefaultColor: (color: string) => void
   setDefaultHoldMs: (ms: number) => void
@@ -601,26 +615,30 @@ function holdsAfterAttach<H extends readonly HoldSegment[]>(
   return target && created ? normalizeHolds([...holds, target]) : holds
 }
 
+/** `groundMs` once the positions have been read off the frame at `atMs`. One that
+ *  is not locked stays that way. */
+function relockedAt(
+  effect: VfxEffect,
+  atMs: number | undefined
+): number | undefined {
+  return isLockedToGround(effect) ? (atMs ?? effect.groundMs) : undefined
+}
+
 /**
- * Where a freshly-committed node chain (linked rings / formation area / vision
- * cone) lands in time. A chain with any player-bound node is dynamic, so — like
- * a track-bound effect in `addEffect` — it skips the freeze hold and starts on
- * the frame it was drawn on instead of following from the top of the clip.
+ * When a drawing shows once it follows a player from the frame at `atMs` on. It
+ * lives on the real timeline then, never on a freeze, where the player stands
+ * still. The time it had stays if that frame lies in it; it starts there anew
+ * if not, and never follows from before the frame it was bound on.
  */
-function chainPlacement(
-  state: Pick<VfxState, 'holds' | 'defaults'>,
-  nodes: readonly LinkedRingNode[],
-  holdAtMs: number | undefined
-): {
-  target: HoldSegment | null
-  created: boolean
-  startMs?: number
-} {
-  if (nodes.some(n => n.trackId !== undefined)) {
-    return { target: null, created: false, startMs: holdAtMs }
-  }
-  if (holdAtMs === undefined) return { target: null, created: false }
-  return holdForFrame(state, holdAtMs)
+function followFrom(
+  effect: VfxEffect,
+  atMs: number | undefined
+): Pick<VfxEffect, 'holdId' | 'startMs' | 'endMs'> {
+  const { startMs, endMs } = effect
+  if (atMs === undefined) return { holdId: undefined, startMs, endMs }
+  return isEffectVisibleAt(effect, atMs)
+    ? { holdId: undefined, startMs: startMs ?? atMs, endMs }
+    : { holdId: undefined, startMs: atMs, endMs: undefined }
 }
 
 /**
@@ -637,13 +655,44 @@ function pruneOrphanHolds(
   return holds.filter(h => effects.some(e => e.holdId === h.id))
 }
 
-/** Post-commit state for a click-out chain: drop the drawing tool and select
- *  the new effect so its action bar (confirm / follow / delete) appears —
- *  the same hand-off `addEffect` gives a drag-drawn effect. */
-function afterChainCommit(
-  id: string
-): Pick<VfxState, 'selectedTool' | 'selectedEffectId'> {
-  return { selectedTool: 'select', selectedEffectId: id }
+/**
+ * The state after `effect` was drawn, for every tool alike.
+ *
+ * A drawing that follows a player lives on the real timeline, never on a freeze,
+ * where the frame — and the player — do not move (that made a bound spotlight
+ * vanish after the hold and never follow). It starts on the frame it was drawn
+ * on: without a start it would show — and track — from the top of the clip.
+ *
+ * Finishing a drawing drops the tool and selects the new one, ready to be
+ * nudged: analysts draw one thing at a time, then adjust it.
+ */
+function afterDrawing(
+  s: VfxState,
+  effect: VfxEffect,
+  { holdAtMs, groundMs = holdAtMs }: DrawnOn = {}
+): Partial<VfxState> {
+  const drawn =
+    groundMs !== undefined && locksToGroundByDefault(effect)
+      ? { ...effect, groundMs }
+      : effect
+  const committed = {
+    selectedTool: 'select' as const,
+    selectedEffectId: effect.id,
+    ...pushHistory(s),
+  }
+  if (holdAtMs === undefined) {
+    return { effects: [...s.effects, drawn], ...committed }
+  }
+  if (isDynamicEffect(effect)) {
+    const started = { ...drawn, startMs: drawn.startMs ?? holdAtMs }
+    return { effects: [...s.effects, started], ...committed }
+  }
+  const { target, created } = holdForFrame(s, holdAtMs)
+  return {
+    effects: [...s.effects, attachToHold(s, drawn, target)],
+    holds: holdsAfterAttach(s.holds, target, created),
+    ...committed,
+  }
 }
 
 export const useVfxStore = create<VfxState & VfxActions>()(
@@ -694,41 +743,52 @@ export const useVfxStore = create<VfxState & VfxActions>()(
           past: [],
           future: [],
         }),
-      addEffect: (effect, opts) =>
+      addEffect: (effect, on) => set(s => afterDrawing(s, effect, on)),
+      setFreezeScope: (id, scope, atMs) =>
         set(s => {
-          // A track-bound (following) effect must live on the real timeline so
-          // it can follow its player during playback. Never scope it to a
-          // freeze hold, where the frame — and the player — don't move (that
-          // made a bound spotlight vanish after the hold and never follow).
-          const dynamic = isDynamicEffect(effect)
-          const holdAtMs = dynamic ? undefined : opts?.holdAtMs
-          // A follow starts where the analyst created it: without a startMs the
-          // effect would be visible — and tracking — from the top of the clip,
-          // as if it had followed the player all along.
-          const placed =
-            dynamic && effect.startMs == null && opts?.holdAtMs != null
-              ? { ...effect, startMs: opts.holdAtMs }
-              : effect
-          // Finishing an effect drops the drawing tool and switches to Select,
-          // with the fresh effect highlighted so it's ready to nudge/edit —
-          // analysts draw one thing at a time, then adjust it.
-          const afterDraw = {
-            selectedTool: 'select' as VfxToolKind,
-            selectedEffectId: effect.id,
+          const current = s.effects.find(e => e.id === id)
+          if (!current || !canFreeze(current)) return s
+          const always = { ...current, startMs: undefined, endMs: undefined }
+          let hold: HoldSegment | null = null
+          let created = false
+          let next: VfxEffect = { ...always, holdId: undefined }
+          if (scope !== 'clip') {
+            const own = s.holds.find(h => h.id === current.holdId)
+            const at = own
+              ? { target: own, created: false }
+              : holdForFrame(s, atMs)
+            hold = at.target
+            created = at.created
+            const others = s.effects.filter(e => e.id !== id)
+            next = attachToHold({ effects: others }, always, hold)
           }
-          if (holdAtMs === undefined) {
-            return {
-              effects: [...s.effects, placed],
-              ...afterDraw,
-              ...pushHistory(s),
-            }
+          if (scope === 'holdAndAfter' && hold) {
+            next.startMs = hold.sourceMs
+            next.endMs = hold.sourceMs + DEFAULT_AFTER_HOLD_MS
           }
-          const { target, created } = holdForFrame(s, holdAtMs)
+          // Saved before drawings kept their place, and so far only seen on its
+          // own frame. On the others it would slide over the grass.
+          const onlyOnHold =
+            current.holdId !== undefined &&
+            current.startMs === undefined &&
+            current.endMs === undefined
+          if (
+            onlyOnHold &&
+            scope !== 'hold' &&
+            !isLockedToGround(current) &&
+            locksToGroundByDefault(current)
+          ) {
+            next.groundMs = s.holds.find(h => h.id === current.holdId)?.sourceMs
+          }
+          const effects = s.effects.map(e => (e.id === id ? next : e))
           return {
-            effects: [...s.effects, attachToHold(s, effect, target)],
-            holds: holdsAfterAttach(s.holds, target, created),
-            ...afterDraw,
-            ...pushHistory(s),
+            effects,
+            holds: holdsAfterAttach(
+              pruneOrphanHolds(effects, s.holds),
+              hold,
+              created
+            ),
+            ...historyForMutation(s),
           }
         }),
       updateHoldDuration: (id, requestedMs) =>
@@ -808,17 +868,11 @@ export const useVfxStore = create<VfxState & VfxActions>()(
         }),
       bindEffectToTrack: (id, trackId, atMs) =>
         set(s => {
-          const effects = s.effects.map(e => {
-            if (e.id !== id) return e
-            // Binding promotes the effect to the real timeline (see
-            // `updateEffect`) AND pins the follow's first frame: a follow only
-            // tracks forward from where the analyst bound it, so an effect that
-            // had no start bound gets one now instead of retroactively
-            // following the player from the top of the clip.
-            const next = { ...e, trackId, holdId: undefined } as VfxEffect
-            if (next.startMs == null && atMs != null) next.startMs = atMs
-            return next
-          })
+          const effects = s.effects.map(e =>
+            e.id === id
+              ? ({ ...e, trackId, ...followFrom(e, atMs) } as VfxEffect)
+              : e
+          )
           return {
             effects,
             holds: pruneOrphanHolds(effects, s.holds),
@@ -862,6 +916,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
               tracking: false,
               defenderCenter: snapshot.defenderCenter,
               attackerCenter: snapshot.attackerCenter,
+              groundMs: atMs,
               startMs: undefined,
               endMs: undefined,
             } satisfies ManMarkEffect,
@@ -884,18 +939,16 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             if (e.kind !== 'linkedRings' && e.kind !== 'formationArea') return e
             const next = {
               ...e,
+              groundMs: relockedAt(e, atMs),
               nodes: nodes.map(n =>
                 n.trackId === undefined
                   ? { center: n.center }
                   : { center: n.center, trackId: n.trackId }
               ),
             }
-            if (!next.nodes.some(n => n.trackId !== undefined)) return next
-            // Same promotion as `bindEffectToTrack`: a chain that follows
-            // players must live on the real timeline, from this frame on.
-            next.holdId = undefined
-            if (next.startMs == null && atMs != null) next.startMs = atMs
-            return next
+            return next.nodes.some(n => n.trackId !== undefined)
+              ? { ...next, ...followFrom(e, atMs) }
+              : next
           })
           return {
             effects,
@@ -914,17 +967,14 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             const hasBinding = pointTrackIds.some(trackId => trackId !== null)
             const next: ZoneEffect = {
               ...effect,
+              groundMs: relockedAt(effect, atMs),
               points: [...points],
               pointTrackIds: hasBinding ? [...pointTrackIds] : undefined,
               // Zones bind per vertex and never use the base single anchor.
               trackId: undefined,
               pointsField: undefined,
             }
-            if (hasBinding) {
-              next.holdId = undefined
-              if (next.startMs == null && atMs != null) next.startMs = atMs
-            }
-            return next
+            return hasBinding ? { ...next, ...followFrom(effect, atMs) } : next
           })
           return {
             effects,
@@ -962,20 +1012,13 @@ export const useVfxStore = create<VfxState & VfxActions>()(
         })),
       setZoneCursor: cursor =>
         set(s => (s.zoneDraft ? { zoneDraft: { ...s.zoneDraft, cursor } } : s)),
-      commitZone: (pointsField, holdAtMs) =>
+      commitZone: on =>
         set(s => {
           if (!s.zoneDraft || s.zoneDraft.points.length < 3) return s
-          // Only keep field coords if one was captured per vertex.
-          const fieldOk =
-            pointsField != null &&
-            pointsField.length === s.zoneDraft.points.length
-          const placement =
-            holdAtMs !== undefined ? holdForFrame(s, holdAtMs) : null
-          const drawn: ZoneEffect = {
+          const zone: ZoneEffect = {
             id: crypto.randomUUID(),
             kind: 'zone',
             points: [...s.zoneDraft.points],
-            ...(fieldOk ? { pointsField: [...pointsField] } : {}),
             color: s.defaults.zone.color,
             fillStyle: s.defaults.zone.fillStyle,
             stroke: colorWithAlpha(s.defaults.zone.strokeColor, 0.95),
@@ -984,18 +1027,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             ...(s.defaults.zone.showDistance ? { showDistance: true } : {}),
             ...(s.defaults.zone.showArea ? { showArea: true } : {}),
           }
-          const zone = placement
-            ? attachToHold(s, drawn, placement.target)
-            : drawn
-          return {
-            effects: [...s.effects, zone],
-            holds: placement
-              ? holdsAfterAttach(s.holds, placement.target, placement.created)
-              : s.holds,
-            zoneDraft: null,
-            ...afterChainCommit(zone.id),
-            ...pushHistory(s),
-          }
+          return { ...afterDrawing(s, zone, on), zoneDraft: null }
         }),
       cancelZone: () => set({ zoneDraft: null }),
       startLinkedRings: () =>
@@ -1015,22 +1047,15 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             ? { linkedRingsDraft: { ...s.linkedRingsDraft, cursor } }
             : s
         ),
-      commitLinkedRings: holdAtMs =>
+      commitLinkedRings: on =>
         set(s => {
           if (!s.linkedRingsDraft || s.linkedRingsDraft.nodes.length < 2) {
             return s
           }
-          const nodes = s.linkedRingsDraft.nodes.map(n => ({ ...n }))
-          const { target, created, startMs } = chainPlacement(
-            s,
-            nodes,
-            holdAtMs
-          )
-          const drawn: LinkedRingsEffect = {
+          const chain: LinkedRingsEffect = {
             id: crypto.randomUUID(),
             kind: 'linkedRings',
-            nodes,
-            ...(startMs !== undefined ? { startMs } : {}),
+            nodes: s.linkedRingsDraft.nodes.map(n => ({ ...n })),
             color: s.defaults.linkedRings.color,
             radiusM: s.defaults.linkedRings.radiusM,
             ringStyle: s.defaults.linkedRings.ringStyle,
@@ -1038,31 +1063,17 @@ export const useVfxStore = create<VfxState & VfxActions>()(
               ? { showDistance: true }
               : {}),
           }
-          const effect = target ? attachToHold(s, drawn, target) : drawn
-          return {
-            effects: [...s.effects, effect],
-            holds: holdsAfterAttach(s.holds, target, created),
-            linkedRingsDraft: null,
-            ...afterChainCommit(effect.id),
-            ...pushHistory(s),
-          }
+          return { ...afterDrawing(s, chain, on), linkedRingsDraft: null }
         }),
-      commitFormationArea: holdAtMs =>
+      commitFormationArea: on =>
         set(s => {
           if (!s.linkedRingsDraft || s.linkedRingsDraft.nodes.length < 3) {
             return s
           }
-          const nodes = s.linkedRingsDraft.nodes.map(n => ({ ...n }))
-          const { target, created, startMs } = chainPlacement(
-            s,
-            nodes,
-            holdAtMs
-          )
-          const drawn: FormationAreaEffect = {
+          const area: FormationAreaEffect = {
             id: crypto.randomUUID(),
             kind: 'formationArea',
-            nodes,
-            ...(startMs !== undefined ? { startMs } : {}),
+            nodes: s.linkedRingsDraft.nodes.map(n => ({ ...n })),
             color: s.defaults.formationArea.color,
             radiusM: s.defaults.linkedRings.radiusM,
             ringStyle: s.defaults.formationArea.ringStyle,
@@ -1070,24 +1081,13 @@ export const useVfxStore = create<VfxState & VfxActions>()(
               ? { showDistance: true }
               : {}),
           }
-          const effect = target ? attachToHold(s, drawn, target) : drawn
-          return {
-            effects: [...s.effects, effect],
-            holds: holdsAfterAttach(s.holds, target, created),
-            linkedRingsDraft: null,
-            ...afterChainCommit(effect.id),
-            ...pushHistory(s),
-          }
+          return { ...afterDrawing(s, area, on), linkedRingsDraft: null }
         }),
-      commitVisionCone: holdAtMs =>
+      commitVisionCone: on =>
         set(s => {
-          const nodes = s.linkedRingsDraft?.nodes
-          if (!nodes || nodes.length < 3) return s
-          const [apex, left, right] = nodes
+          const [apex, left, right] = s.linkedRingsDraft?.nodes ?? []
           if (!apex || !left || !right) return s
-          const placement =
-            holdAtMs !== undefined ? holdForFrame(s, holdAtMs) : null
-          const drawn: VisionConeEffect = {
+          const cone: VisionConeEffect = {
             id: crypto.randomUUID(),
             kind: 'visionCone',
             apex: apex.center,
@@ -1095,18 +1095,7 @@ export const useVfxStore = create<VfxState & VfxActions>()(
             right: right.center,
             color: s.defaults.visionCone.color,
           }
-          const effect = placement
-            ? attachToHold(s, drawn, placement.target)
-            : drawn
-          return {
-            effects: [...s.effects, effect],
-            holds: placement
-              ? holdsAfterAttach(s.holds, placement.target, placement.created)
-              : s.holds,
-            linkedRingsDraft: null,
-            ...afterChainCommit(effect.id),
-            ...pushHistory(s),
-          }
+          return { ...afterDrawing(s, cone, on), linkedRingsDraft: null }
         }),
       cancelLinkedRings: () => set({ linkedRingsDraft: null }),
       setDefaultColor: color =>

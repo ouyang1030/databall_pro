@@ -19,8 +19,9 @@ When you draw on a paused video, playback later
 [stops on this frame](/DataballPro/telestration/freeze-frame/) to show the drawing. When
 you draw while the video plays, the drawing stays for the whole clip.
 
-To move, reshape or delete a drawing, choose **Select** at the top and click it. **Clear**
-deletes all drawings of the clip.
+To move, change or delete a drawing, choose **Select** at the top and click it. Above it,
+**Properties** changes its colour, thickness or text, and **Display time** sets when it
+appears and disappears. **Clear** deletes all drawings of the clip.
 
 ## Effects
 
@@ -48,14 +49,14 @@ deletes all drawings of the clip.
 | **Text**               | Click, type, press `Enter`                   | Your text                                                                        |
 | **Timer**              | Click                                        | A stopwatch. The button above it starts and pauses it                            |
 
-The settings that open with an effect, such as its colour, apply to what you draw next, not
-to existing drawings.
+The settings in the right panel, such as the colour, apply to what you draw next.
 
 - **Show distance** labels arrows, zones and the lines between players, and **Show area**
   labels a zone. Both need a
   [calibrated clip](/DataballPro/telestration/player-tracking/#calibrate-the-pitch).
-- Calibrate the clip also before you draw a zone or a terrain line, so that it stays on the
-  grass when the camera moves.
+- In a calibrated clip, drawings stay on the grass when the camera moves. **Text** stays on
+  the screen unless you turn on **Lock to pitch** in its **Properties**. A magnifier and a
+  timer cannot be locked.
 - **Player tag**, **Man-marking** and **Move player** need a clip with
   [tracked players](/DataballPro/telestration/player-tracking/#track-the-players).
 
