@@ -448,12 +448,12 @@ Magnifier needs exactly that picture and fails the export without it; player
 outlines fall back to ellipses. `requestVideoFrameCallback` is registered before
 seeking so WebKit cannot present the requested frame between `seeked` and rVFC
 registration. The native session belongs to its originating window and is
-aborted if that window is destroyed. One PNG is sent per bounded IPC call;
-native guards reject presentation timelines above six hours or one million
-frames and fail fast when estimated output/intermediate storage exceeds free
-space. PNG IPC uses one Base64 string per call instead of JSON-expanded byte
-arrays. Blocking FFmpeg preparation and pipe writes run off the async command
-runtime.
+aborted if that window is destroyed. Pictures are drawn one after the other,
+encoded side by side in workers (`export/overlayEncoder.ts`) and sent in order,
+one Base64 PNG per call. Native guards reject presentation timelines above six
+hours or one million frames and fail fast when estimated output/intermediate
+storage exceeds free space. Blocking FFmpeg preparation and pipe writes run off
+the async command runtime.
 
 Authoring drags and property edits use the store's gesture transaction:
 `beginGesture` captures one immutable effects/holds snapshot, intermediate

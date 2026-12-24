@@ -144,7 +144,7 @@ import type {
 import {
   holdAtDisplayedFrame,
   holdSourceMsForDisplayedFrame,
-  isEffectVisibleInPresentation,
+  isEffectOnFrame,
   normalizeHolds,
   playbackToPres,
   presToSource,
@@ -1702,11 +1702,8 @@ export function TelestrationPanel() {
                 ?.id ?? null)
             : null))
 
-      // A paused video stands a little after the time of its frame, and drawings
-      // start and end at either: one that ends here still belongs to this frame.
       const isShown = (effect: VfxEffect) =>
-        isEffectVisibleInPresentation(effect, frameMs, activeHoldId) ||
-        isEffectVisibleInPresentation(effect, currentMs, activeHoldId)
+        isEffectOnFrame(effect, frameMs, currentMs, activeHoldId)
 
       const plates = effects.flatMap(effect =>
         effect.kind === 'playerPlate' && isShown(effect) ? [effect] : []
@@ -3320,15 +3317,25 @@ export function TelestrationPanel() {
         drawFrame: async (ctx, presSec, dims) => {
           // Same clip-end bound as presentationDurationMs above, so the overlay
           // sequence length and this mapping agree on which holds count.
-          const point = presToSource(
-            presSec * 1000,
+          const sourceAt = (sec: number) =>
+            presToSource(sec * 1000, clipHolds, sourceDurationSec * 1000)
+          const point = sourceAt(presSec)
+          const frameMs = holdSourceMsForDisplayedFrame(
             clipHolds,
-            sourceDurationSec * 1000
+            frameIndexRef.current,
+            point.sourceMs
           )
-          await prepareFrameAt(point.sourceMs / 1000)
           const visible = exportEffects.filter(effect =>
-            isEffectVisibleInPresentation(effect, point.sourceMs, point.holdId)
+            isEffectOnFrame(effect, frameMs, point.sourceMs, point.holdId)
           )
+          if (
+            visible.length === 0 &&
+            !exportShowBoxes &&
+            !exportShowFieldLines
+          ) {
+            return false
+          }
+          await prepareFrameAt(point.sourceMs / 1000)
           if (visible.some(effect => effect.kind === 'playerPlate')) {
             await preparePlayerMatchAt(point.sourceMs / 1000)
           }
@@ -3347,7 +3354,7 @@ export function TelestrationPanel() {
             activeHoldId: point.holdId,
             animationMs: presSec * 1000,
             sourceFrame,
-            effects: exportEffects,
+            effects: visible,
             holds: clipHolds,
             showBoxes: exportShowBoxes,
             showFieldLines: exportShowFieldLines,
@@ -3355,6 +3362,11 @@ export function TelestrationPanel() {
             fallbackCalibration: exportFallbackCalibration,
             sourceVideoSize: exportDimensions,
           })
+          // The video can go on while this picture is encoded.
+          if (sourceFrame) {
+            sourceFrames.prepare(sourceAt(presSec + 1 / fps).sourceMs)
+          }
+          return true
         },
         onRenderProgress: progress => {
           exportProgressRef.current.render = progress

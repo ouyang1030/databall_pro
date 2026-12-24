@@ -2,45 +2,22 @@ import { commands, type BurnInExportRequest } from '@/lib/bindings'
 import type { VideoOverlayDimensions } from '@/features/vfx/components/VideoOverlay'
 import { getBurnInFrameCount } from '@/features/vfx/lib/burnInExport'
 
-// Tauri serializes Vec<Vec<u8>> through JSON. Keep only one compressed frame
-// in that expansion at a time; four 4K PNG byte arrays can transiently occupy
-// hundreds of MB in the webview even though the native side is streaming.
-const MAX_BATCH_FRAMES = 1
-const MAX_BATCH_BYTES = 64 * 1024 * 1024
+import { createOverlayEncoder, type OverlayEncoder } from './overlayEncoder'
 
 export interface BurnInExportControllerOptions {
   request: BurnInExportRequest
   presentationDurationSec: number
   width: number
   height: number
+  /** Draws a frame on a clear canvas. False when the frame has no drawings. */
   drawFrame: (
     ctx: CanvasRenderingContext2D,
     presentationTimeSec: number,
     dims: VideoOverlayDimensions
-  ) => void | Promise<void>
+  ) => boolean | Promise<boolean>
   onRenderProgress?: (progress: number) => void
   signal?: AbortSignal
-}
-
-async function canvasToPngBytes(
-  canvas: HTMLCanvasElement
-): Promise<Uint8Array> {
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(result => {
-      if (result) resolve(result)
-      else reject(new Error('Failed to encode overlay frame as PNG'))
-    }, 'image/png')
-  })
-  return new Uint8Array(await blob.arrayBuffer())
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunkSize = 0x8000
-  let binary = ''
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
-  }
-  return btoa(binary)
+  createEncoder?: typeof createOverlayEncoder
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
@@ -50,8 +27,10 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 }
 
 /**
- * Produce a bounded sequence of transparent overlay frames and stream each
- * awaited batch into the Rust-owned FFmpeg session.
+ * Draw the transparent overlay of every frame and stream it into the Rust-owned
+ * FFmpeg session. Frames are drawn one after the other, encoded side by side
+ * and sent in order, one per call. Few are in flight at a time, so a slow FFmpeg
+ * holds up the drawing instead of filling the memory.
  */
 export async function runBurnInExport({
   request,
@@ -61,6 +40,7 @@ export async function runBurnInExport({
   drawFrame,
   onRenderProgress,
   signal,
+  createEncoder = createOverlayEncoder,
 }: BurnInExportControllerOptions): Promise<string> {
   const frameCount = getBurnInFrameCount(presentationDurationSec, request.fps)
   if (frameCount === 0) {
@@ -71,6 +51,7 @@ export async function runBurnInExport({
   }
 
   let finished = false
+  let encoder: OverlayEncoder | undefined
   const cancelNative = () => {
     void commands.cancelBurnInExport(request.exportId)
   }
@@ -87,61 +68,49 @@ export async function runBurnInExport({
       )
     }
 
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(width)
-    canvas.height = Math.round(height)
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('Canvas 2D context is unavailable')
-    const dims = { width: canvas.width, height: canvas.height, dpr: 1 }
+    const dims = {
+      width: Math.round(width),
+      height: Math.round(height),
+      dpr: 1,
+    }
+    encoder = await createEncoder(dims.width, dims.height)
+    const { ctx, blank, ahead } = encoder
 
-    let batchStart = 0
-    let batchBytes = 0
-    let batch: string[] = []
-
-    const flush = async () => {
-      if (batch.length === 0) return
+    const send = async (frameIndex: number, png: string) => {
       throwIfAborted(signal)
       const result = await commands.pushBurnInOverlayBatch(
         request.exportId,
-        batchStart,
-        batch
+        frameIndex,
+        [png]
       )
       if (result.status === 'error') {
         throw new Error(result.error.message)
       }
-      const expectedNext = batchStart + batch.length
+      const expectedNext = frameIndex + 1
       if (result.data !== expectedNext) {
         throw new Error(
           `Native burn-in acknowledgement mismatch: expected ${expectedNext}, got ${result.data}`
         )
       }
-      batchStart = expectedNext
-      batchBytes = 0
-      batch = []
+      onRenderProgress?.((expectedNext / frameCount) * 100)
     }
 
+    const inFlight: Promise<void>[] = []
+    let sent = Promise.resolve()
     for (let frameIndex = 0; frameIndex < frameCount; frameIndex++) {
       throwIfAborted(signal)
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, dims.width, dims.height)
-      await drawFrame(ctx, frameIndex / request.fps, dims)
-      const png = await canvasToPngBytes(canvas)
-
-      if (
-        batch.length > 0 &&
-        (batch.length >= MAX_BATCH_FRAMES ||
-          batchBytes + png.byteLength > MAX_BATCH_BYTES)
-      ) {
-        await flush()
-      }
-      batch.push(bytesToBase64(png))
-      batchBytes += png.byteLength
-      if (batch.length >= MAX_BATCH_FRAMES) {
-        await flush()
-      }
-      onRenderProgress?.(((frameIndex + 1) / frameCount) * 100)
+      const drawn = await drawFrame(ctx, frameIndex / request.fps, dims)
+      sent = Promise.all([drawn ? encoder.encode() : blank, sent]).then(
+        ([png]) => send(frameIndex, png)
+      )
+      // A failure is thrown where the frame is awaited, not reported before.
+      sent.catch(() => undefined)
+      inFlight.push(sent)
+      if (inFlight.length > ahead) await inFlight.shift()
     }
-    await flush()
+    await sent
     throwIfAborted(signal)
 
     const finish = await commands.finishBurnInExport(
@@ -154,6 +123,7 @@ export async function runBurnInExport({
     finished = true
     return finish.data
   } finally {
+    encoder?.dispose()
     signal?.removeEventListener('abort', cancelNative)
     if (!finished) {
       try {

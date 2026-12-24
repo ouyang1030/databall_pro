@@ -262,7 +262,11 @@ property panel and canvas interaction remain disabled until cleanup finishes.
 Authoring-only state (selection outlines, drafts, player-lock dots and
 calibration handles) is excluded from the export draw state.
 
-The producer keeps at most one PNG frame and 64 MiB in one awaited batch.
+Up to four workers make the PNGs, fewer on a small computer. While they do, the
+page draws the next pictures, at most one more than there are workers, so a slow
+FFmpeg holds up the drawing instead of filling the memory. Frames without any
+drawing share one blank PNG. Webviews without `OffscreenCanvas` (macOS before
+13.3) make the PNGs on the page's thread, one at a time.
 Rust validates sequence number, PNG signature, per-frame/batch limits and the
 final frame count. The global registry lock is released before child-process
 I/O. While export is active, the header action becomes a progress-labelled
@@ -284,7 +288,8 @@ element loaded from the original clip rather than the interactive proxy. Each
 presentation frame maps to source time, snaps through the frame index, waits for `seeked`
 and `requestVideoFrameCallback`, and verifies the decoded `mediaTime` within
 half a source-frame interval. A repeated PTS in a hold reuses the confirmed
-frame. `DrawContext.sourceFrame` makes this pixel source explicit; the drawer
-never falls back to an unrelated editor frame. A picture that is copied into a
-drawing is read through WebGL: the macOS webview brightens a video on a 2D canvas
-to suit the screen, and the copy would stand out in the exported file.
+frame. `prepare` sends the video on to the next picture as soon as one is drawn.
+`DrawContext.sourceFrame` makes this pixel source explicit; the drawer never
+falls back to an unrelated editor frame. A picture that is copied into a drawing
+is read through WebGL: the macOS webview brightens a video on a 2D canvas to suit
+the screen, and the copy would stand out in the exported file.

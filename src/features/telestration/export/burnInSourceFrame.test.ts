@@ -142,6 +142,61 @@ describe('BurnInSourceFrameController', () => {
     controller.dispose()
   })
 
+  it('fetches the next picture before it is asked for', async () => {
+    const video = new FakeVideo()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await controller.frameAt(0)
+    controller.prepare(40)
+    await vi.waitFor(() => expect(video.currentTime).toBeCloseTo(0.042))
+    expect((await controller.frameAt(40)).id).toBe(40)
+    expect(video.callbackCount).toBe(2)
+    controller.dispose()
+  })
+
+  it('finishes a picture on its way before it goes to another one', async () => {
+    const video = new FakeVideo()
+    const seeks: number[] = []
+    video.addEventListener('seeked', () => seeks.push(video.currentTime))
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await controller.frameAt(0)
+    controller.prepare(40)
+    expect((await controller.frameAt(1000)).id).toBe(1000)
+    expect(seeks).toEqual([0.002, 0.042, 1.002])
+    controller.dispose()
+  })
+
+  it('asks again for a picture that could not be prepared', async () => {
+    const video = new FakeVideo()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    await controller.frameAt(0)
+    video.decodedOffsetMs = 200
+    controller.prepare(1000)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const confirmations = video.callbackCount
+    video.decodedOffsetMs = -2
+    expect((await controller.frameAt(1000)).id).toBe(1000)
+    expect(video.callbackCount).toBe(confirmations + 1)
+    controller.dispose()
+  })
+
   it('names the picture, the same one through a freeze', async () => {
     const video = new FakeVideo()
     const controller = new BurnInSourceFrameController({

@@ -120,7 +120,9 @@ export class BurnInSourceFrameController {
   private readonly timeoutMs: number
   private readonly signal: AbortSignal | undefined
   private ready: Promise<void> | null = null
-  private lastPtsMs: number | null = null
+  /** The picture asked for last, on its way or there. */
+  private latest: { ptsMs: number; frame: Promise<DrawSourceFrame> } | null =
+    null
   private copied: DrawSourceFrame | null = null
   private failures = 0
 
@@ -169,13 +171,32 @@ export class BurnInSourceFrameController {
     return this.copied
   }
 
-  private async seekTo(sourceMs: number): Promise<DrawSourceFrame> {
-    await this.ensureReady()
+  /** Start on the picture needed next. The one before must have been drawn: the
+   *  video moves on from it. */
+  prepare(sourceMs: number): void {
+    // Whoever needs the picture asks again and gets the error.
+    this.seekTo(sourceMs).catch(() => undefined)
+  }
+
+  private seekTo(sourceMs: number): Promise<DrawSourceFrame> {
     const ptsMs = snapMsToFramePts(this.frameIndex, sourceMs)
-    if (this.lastPtsMs !== ptsMs) {
-      await this.seekAndConfirm(ptsMs)
-      this.lastPtsMs = ptsMs
-    }
+    if (this.latest?.ptsMs === ptsMs) return this.latest.frame
+    const latest = { ptsMs, frame: this.read(ptsMs, this.latest?.frame) }
+    this.latest = latest
+    latest.frame.catch(() => {
+      if (this.latest === latest) this.latest = null
+    })
+    return latest.frame
+  }
+
+  private async read(
+    ptsMs: number,
+    before: Promise<unknown> | undefined
+  ): Promise<DrawSourceFrame> {
+    // One seek at a time: a second one would take over the first one's events.
+    await before?.catch(() => undefined)
+    await this.ensureReady()
+    await this.seekAndConfirm(ptsMs)
     if (this.video.videoWidth <= 0 || this.video.videoHeight <= 0) {
       throw new Error('Original-video decoder returned an empty frame')
     }
@@ -188,7 +209,7 @@ export class BurnInSourceFrameController {
   }
 
   dispose(): void {
-    this.lastPtsMs = null
+    this.latest = null
     this.copied = null
     this.video.pause()
     this.video.removeAttribute('src')

@@ -221,3 +221,20 @@ export function isEffectVisibleInPresentation(
   }
   return isEffectVisibleAt(effect, sourceMs)
 }
+
+/**
+ * Whether a drawing belongs on a frame. The time on the clock can be a little
+ * after the time of the frame on screen, and drawings start and end at either:
+ * one that ends at the frame still belongs to it.
+ */
+export function isEffectOnFrame(
+  effect: VfxEffect,
+  frameMs: number,
+  clockMs: number,
+  activeHoldId: string | null
+): boolean {
+  return (
+    isEffectVisibleInPresentation(effect, frameMs, activeHoldId) ||
+    isEffectVisibleInPresentation(effect, clockMs, activeHoldId)
+  )
+}

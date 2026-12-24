@@ -6,6 +6,7 @@ import {
   holdAtDisplayedFrame,
   holdSourceMsForDisplayedFrame,
   holdAtSourceMs,
+  isEffectOnFrame,
   isEffectVisibleInPresentation,
   normalizeHolds,
   playbackToPres,
@@ -287,5 +288,19 @@ describe('isEffectVisibleInPresentation', () => {
   it('unbounded plain effect is always visible', () => {
     expect(isEffectVisibleInPresentation(base, 0, null)).toBe(true)
     expect(isEffectVisibleInPresentation(base, 10_000, 'a')).toBe(true)
+  })
+})
+
+describe('isEffectOnFrame', () => {
+  it('counts a drawing that ends at the frame while the clock is past it', () => {
+    const effect = { startMs: 1000, endMs: 2000 } as unknown as VfxEffect
+    expect(isEffectOnFrame(effect, 2000, 2004, null)).toBe(true)
+    expect(isEffectOnFrame(effect, 2040, 2044, null)).toBe(false)
+  })
+
+  it('counts a drawing that starts between the frame and the clock', () => {
+    const effect = { startMs: 1003 } as unknown as VfxEffect
+    expect(isEffectOnFrame(effect, 1000, 1004, null)).toBe(true)
+    expect(isEffectOnFrame(effect, 960, 964, null)).toBe(false)
   })
 })
