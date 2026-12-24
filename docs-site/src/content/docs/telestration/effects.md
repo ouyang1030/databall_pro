@@ -63,7 +63,8 @@ The settings in the right panel, such as the colour, apply to what you draw next
 ## Export
 
 Choose **Fast**, **Balanced** or **High**, then click **Export Burn-in** beside it. The video
-looks like the preview, in the resolution of the clip.
+looks like the preview, in the resolution and frame rate of the clip. **Fast** halves a frame
+rate of 50 or 60.
 
 It also shows the lines of the pitch while **Show field overlay** is on, and boxes around the
 players while the **AI Tracking** tab of the timeline is open.

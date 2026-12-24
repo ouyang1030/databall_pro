@@ -1,39 +1,32 @@
-//! Burn-in VFX export (E5).
+//! Burn-in VFX export: a clip with its drawings, as one MP4.
 //!
-//! Streams transparent PNG frames (rendered in the frontend at the video's
-//! native resolution) into an FFmpeg `image2pipe` overlay input. The awaited
-//! push command is the backpressure boundary: no complete frame directory is
-//! materialized, and queued memory is independent of clip duration.
+//! The page draws one transparent PNG per picture of the result, at the clip's own size and
+//! rate, and pushes them one by one. A single FFmpeg lays them over the clip. A push returns
+//! once FFmpeg has taken the drawing, so nothing piles up, however long the clip is.
 //!
-//! Two pipelines share the overlay pass:
-//!
-//! - **No holds**: one FFmpeg run overlays the streamed PNGs onto the source
-//!   and stream-copies audio.
-//! - **Freeze-frame holds**: the video track
-//!   is rebuilt on the presentation timeline first — source slices play
-//!   normally, each hold contributes a frozen-frame segment of its duration
-//!   with silent audio — via per-segment encodes + the concat demuxer, then
-//!   the overlay pass runs on the concatenated base. Audio is re-encoded
-//!   (stream copy is impossible across the silence inserts).
+//! Freeze frames are made in the same run: whatever follows the frozen picture comes later by
+//! the length of the freeze, and that picture is repeated in the gap.
 
+use crate::commands::blocking;
 use crate::commands::ffmpeg_encoder::{
-    offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
+    offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob, MARK_AS_BT709,
 };
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
 use crate::utils::path::{validate_parent_path, validate_path};
+use crate::utils::process::{spawn_tied, tied_command};
 use serde::Serialize;
 use specta::specta;
 use specta::Type;
-use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::collections::{HashMap, VecDeque};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
-use tauri::{Emitter, Manager, State, Window};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, Window};
 
 const MAX_BATCH_FRAMES: usize = 1;
 const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
@@ -41,7 +34,8 @@ const MAX_BATCH_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EXPORT_DURATION_SEC: f64 = 6.0 * 60.0 * 60.0;
 const MAX_EXPORT_FRAMES: f64 = 1_000_000.0;
 const MIN_EXPORT_FREE_BYTES: u64 = 1024 * 1024 * 1024;
-const BURN_IN_ENCODER_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const ENCODER_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const KEPT_STDERR_LINES: usize = 8;
 
 #[derive(Debug, Clone, Copy, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -52,14 +46,6 @@ pub enum BurnInQualityPreset {
 }
 
 impl BurnInQualityPreset {
-    fn ffmpeg_args(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Fast => ("veryfast", "23"),
-            Self::Balanced => ("medium", "20"),
-            Self::HighQuality => ("slow", "18"),
-        }
-    }
-
     fn encoder_job(self) -> OfflineEncodeJob {
         match self {
             Self::Fast => OfflineEncodeJob::BurnInFast,
@@ -106,1021 +92,386 @@ struct BurnInProgressPayload {
     progress: f64,
 }
 
-struct BurnInSession {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    stderr_buf: Arc<Mutex<Vec<u8>>>,
-    stderr_handle: Option<thread::JoinHandle<()>>,
-    progress_handle: Option<thread::JoinHandle<()>>,
-    expected_frame: u32,
-    expected_frame_count: u32,
-    fps: f64,
-    presentation_sec: f64,
-    ffmpeg_path: PathBuf,
-    output_path: PathBuf,
-    partial_output_path: PathBuf,
-    work_dir: Option<PathBuf>,
-    encoder_name: &'static str,
-}
+/// Told how much of the export FFmpeg has done, in percent.
+type Progress = Arc<dyn Fn(f64) + Send + Sync>;
 
-impl BurnInSession {
-    fn close_input(&mut self) {
-        self.stdin.take();
-    }
-
-    fn join_readers(&mut self) {
-        if let Some(handle) = self.progress_handle.take() {
-            let _ = handle.join();
+fn progress_events(app: &AppHandle, export_id: &str) -> Progress {
+    let app = app.clone();
+    let export_id = export_id.to_string();
+    Arc::new(move |progress| {
+        let payload = BurnInProgressPayload {
+            export_id: export_id.clone(),
+            phase: "ffmpeg",
+            progress: progress.clamp(0.0, 100.0),
+        };
+        if let Err(error) = app.emit("burn-in-export-progress", payload) {
+            log::warn!("Failed to emit burn-in progress event: {error}");
         }
-        if let Some(handle) = self.stderr_handle.take() {
-            let _ = handle.join();
-        }
-    }
-
-    fn cleanup_files(&self) {
-        if let Some(work_dir) = &self.work_dir {
-            if let Err(error) = std::fs::remove_dir_all(work_dir) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!("Failed to clean burn-in work dir: {error}");
-                }
-            }
-        }
-        if let Err(error) = std::fs::remove_file(&self.partial_output_path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("Failed to clean partial burn-in output: {error}");
-            }
-        }
-    }
-
-    fn abort(mut self) {
-        self.close_input();
-        if let Err(error) = self.child.kill() {
-            if error.kind() != std::io::ErrorKind::InvalidInput {
-                log::warn!("Failed to terminate burn-in FFmpeg: {error}");
-            }
-        }
-        let _ = self.child.wait();
-        self.join_readers();
-        self.cleanup_files();
-    }
-}
-
-struct PendingBurnInSession {
-    ffmpeg_path: PathBuf,
-    video_input: PathBuf,
-    output_path: PathBuf,
-    partial_output_path: PathBuf,
-    work_dir: Option<PathBuf>,
-    fps: f64,
-    presentation_sec: f64,
-    expected_frame_count: u32,
-    progress_base: f64,
-    progress_span: f64,
-    candidates: Vec<EncoderCandidate>,
-}
-
-impl PendingBurnInSession {
-    fn cleanup_files(&self) {
-        if let Some(work_dir) = &self.work_dir {
-            if let Err(error) = std::fs::remove_dir_all(work_dir) {
-                if error.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!("Failed to clean burn-in work dir: {error}");
-                }
-            }
-        }
-        if let Err(error) = std::fs::remove_file(&self.partial_output_path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("Failed to clean partial burn-in output: {error}");
-            }
-        }
-    }
-}
-
-enum BurnInSessionState {
-    Pending(PendingBurnInSession),
-    Active(BurnInSession),
-}
-
-impl BurnInSessionState {
-    fn abort(self) {
-        match self {
-            Self::Pending(pending) => pending.cleanup_files(),
-            Self::Active(session) => session.abort(),
-        }
-    }
-}
-
-struct BurnInSessionSlot {
-    session: Mutex<Option<BurnInSessionState>>,
-    cancelled: AtomicBool,
-    owner_window_label: String,
-}
-
-impl BurnInSessionSlot {
-    fn new(owner_window_label: String) -> Self {
-        Self {
-            session: Mutex::new(None),
-            cancelled: AtomicBool::new(false),
-            owner_window_label,
-        }
-    }
-}
-
-type SharedBurnInSession = Arc<BurnInSessionSlot>;
-
-#[derive(Default)]
-pub struct BurnInExportManager {
-    sessions: Mutex<HashMap<String, SharedBurnInSession>>,
-}
-
-impl BurnInExportManager {
-    fn reserve(&self, export_id: &str, owner_window_label: &str) -> AppResult<SharedBurnInSession> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .map_err(|_| AppError::Internal("Burn-in session registry is poisoned".into()))?;
-        if sessions.contains_key(export_id) {
-            return Err(AppError::Validation(format!(
-                "Burn-in export id is already active: {export_id}"
-            )));
-        }
-        let slot = Arc::new(BurnInSessionSlot::new(owner_window_label.to_string()));
-        sessions.insert(export_id.to_string(), Arc::clone(&slot));
-        Ok(slot)
-    }
-
-    fn get(&self, export_id: &str) -> AppResult<SharedBurnInSession> {
-        self.sessions
-            .lock()
-            .map_err(|_| AppError::Internal("Burn-in session registry is poisoned".into()))?
-            .get(export_id)
-            .cloned()
-            .ok_or_else(|| {
-                AppError::NotFound(format!("Burn-in export session not found: {export_id}"))
-            })
-    }
-
-    fn take(&self, export_id: &str) -> AppResult<SharedBurnInSession> {
-        self.sessions
-            .lock()
-            .map_err(|_| AppError::Internal("Burn-in session registry is poisoned".into()))?
-            .remove(export_id)
-            .ok_or_else(|| {
-                AppError::NotFound(format!("Burn-in export session not found: {export_id}"))
-            })
-    }
-
-    fn take_optional(&self, export_id: &str) -> Option<SharedBurnInSession> {
-        self.sessions
-            .lock()
-            .ok()
-            .and_then(|mut sessions| sessions.remove(export_id))
-    }
-
-    fn remove_if(&self, export_id: &str, expected: &SharedBurnInSession) {
-        if let Ok(mut sessions) = self.sessions.lock() {
-            if sessions
-                .get(export_id)
-                .is_some_and(|current| Arc::ptr_eq(current, expected))
-            {
-                sessions.remove(export_id);
-            }
-        }
-    }
-
-    pub fn force_stop(&self) {
-        let sessions = self
-            .sessions
-            .lock()
-            .map(|mut sessions| sessions.drain().map(|(_, slot)| slot).collect::<Vec<_>>())
-            .unwrap_or_default();
-        for slot in sessions {
-            slot.cancelled.store(true, Ordering::Release);
-            if let Ok(mut guard) = slot.session.lock() {
-                if let Some(state) = guard.take() {
-                    state.abort();
-                }
-            }
-        }
-    }
-
-    /// Native lifecycle backstop for a webview that disappears before its
-    /// frontend close guard can finish cancellation.
-    pub fn abort_for_window(&self, window_label: &str) {
-        let sessions = self
-            .sessions
-            .lock()
-            .map(|mut sessions| {
-                let ids = sessions
-                    .iter()
-                    .filter(|(_, slot)| slot.owner_window_label == window_label)
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>();
-                ids.into_iter()
-                    .filter_map(|id| sessions.remove(&id))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        for slot in sessions {
-            slot.cancelled.store(true, Ordering::Release);
-            if let Ok(mut guard) = slot.session.lock() {
-                if let Some(state) = guard.take() {
-                    state.abort();
-                }
-            }
-        }
-    }
-}
-
-fn emit_burn_in_progress(
-    app: &tauri::AppHandle,
-    export_id: &str,
-    phase: &'static str,
-    progress: f64,
-) {
-    let payload = BurnInProgressPayload {
-        export_id: export_id.to_string(),
-        phase,
-        progress: progress.clamp(0.0, 100.0),
-    };
-    if let Err(e) = app.emit("burn-in-export-progress", payload) {
-        log::warn!("Failed to emit burn-in progress event: {e}");
-    }
-}
-
-fn app_burn_in_root(app: &tauri::AppHandle) -> AppResult<PathBuf> {
-    let app_data = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| AppError::Internal(format!("Failed to resolve app data directory: {e}")))?;
-    Ok(app_data.join("burn-in"))
-}
-
-fn validate_export_extent(duration_sec: f64, fps: f64) -> AppResult<u32> {
-    if duration_sec > MAX_EXPORT_DURATION_SEC {
-        return Err(AppError::Validation(format!(
-            "Burn-in presentation exceeds the {:.0}-hour safety limit",
-            MAX_EXPORT_DURATION_SEC / 3600.0
-        )));
-    }
-    let expected_frames = (duration_sec * fps).ceil();
-    if !expected_frames.is_finite()
-        || expected_frames <= 0.0
-        || expected_frames > MAX_EXPORT_FRAMES
-        || expected_frames > u32::MAX as f64
-    {
-        return Err(AppError::Validation(format!(
-            "Burn-in export exceeds the {}-frame safety limit",
-            MAX_EXPORT_FRAMES as u64
-        )));
-    }
-    Ok(expected_frames as u32)
-}
-
-fn check_export_disk_space(
-    input: &Path,
-    output: &Path,
-    work_root: Option<&Path>,
-    presentation_sec: f64,
-    source_sec: f64,
-    has_freezes: bool,
-) -> AppResult<()> {
-    let input_bytes = std::fs::metadata(input).map(|m| m.len()).unwrap_or(0);
-    let timeline_ratio = (presentation_sec / source_sec).max(1.0);
-    let workspace_factor = if has_freezes { 2.5 } else { 1.25 };
-    let estimated = ((input_bytes as f64) * timeline_ratio * workspace_factor)
-        .ceil()
-        .min(u64::MAX as f64) as u64;
-    let required = estimated.max(MIN_EXPORT_FREE_BYTES);
-    let output_root = output.parent().unwrap_or_else(|| Path::new("."));
-    for target in [Some(output_root), work_root].into_iter().flatten() {
-        let available = crate::utils::disk::available_bytes(target);
-        if available < required {
-            return Err(AppError::Validation(format!(
-                "Not enough disk space for burn-in export on {}: {:.1} GB available, approximately {:.1} GB required",
-                target.display(),
-                available as f64 / 1_073_741_824.0,
-                required as f64 / 1_073_741_824.0
-            )));
-        }
-    }
-    Ok(())
-}
-
-// ─── Presentation-timeline segment plan (pure, unit-tested) ────────────────
-
-/// One entry of the rebuilt video track.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PlanSegment {
-    /// Source slice `[start_sec, end_sec)` played as-is.
-    Source { start_sec: f64, end_sec: f64 },
-    /// The frame at `at_sec` frozen for `duration_sec`.
-    Freeze { at_sec: f64, duration_sec: f64 },
-}
-
-/// Build the alternating source/freeze plan for a clip. Invalid holds
-/// (non-finite, negative time, non-positive duration, beyond the clip) are
-/// dropped; holds are processed in source order regardless of input order.
-pub fn build_segment_plan(duration_sec: f64, holds: &[BurnInHold]) -> Vec<PlanSegment> {
-    let mut valid: Vec<(f64, f64)> = holds
-        .iter()
-        .filter(|h| {
-            h.source_ms.is_finite()
-                && h.source_ms >= 0.0
-                && h.source_ms / 1000.0 <= duration_sec
-                && h.hold_duration_ms.is_finite()
-                && h.hold_duration_ms > 0.0
-        })
-        .map(|h| (h.source_ms / 1000.0, h.hold_duration_ms / 1000.0))
-        .collect();
-    valid.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-    let mut plan = Vec::new();
-    let mut cursor = 0.0_f64;
-    for (at_sec, hold_sec) in valid {
-        if at_sec > cursor {
-            plan.push(PlanSegment::Source {
-                start_sec: cursor,
-                end_sec: at_sec,
-            });
-            cursor = at_sec;
-        }
-        plan.push(PlanSegment::Freeze {
-            at_sec,
-            duration_sec: hold_sec,
-        });
-    }
-    if cursor < duration_sec {
-        plan.push(PlanSegment::Source {
-            start_sec: cursor,
-            end_sec: duration_sec,
-        });
-    }
-    plan
-}
-
-/// Input-seek timestamp for extracting the frame that is *displayed* at
-/// `at_sec`.
-///
-/// `-ss` on an input seeks to the first frame whose PTS is **>=** the
-/// timestamp, while a hold's `sourceMs` is the frame's own PTS rounded to a
-/// whole millisecond (`frame_index`'s `(secs * 1000).round()`). At 29.97 /
-/// 23.976 / 59.94 fps about half of all frames round UP — a frame at 66.733 ms
-/// is stored as 67 ms — so seeking to the stored value lands on the NEXT frame.
-/// The exported freeze then showed the frame after the one the preview froze
-/// on, with the overlay still drawn for the earlier frame.
-///
-/// Backing off half a frame puts the seek inside the target frame's own
-/// interval from either rounding direction (the ≤0.5 ms rounding error is far
-/// smaller than half a frame at any sane rate), so `>=` picks the frame we
-/// meant. Never seeks before zero.
-fn freeze_seek_sec(at_sec: f64, fps: f64) -> f64 {
-    if !fps.is_finite() || fps <= 0.0 {
-        return at_sec.max(0.0);
-    }
-    (at_sec - 0.5 / fps).max(0.0)
-}
-
-/// The frame rate [`freeze_seek_sec`] backs off by: the clip's own.
-///
-/// The export rate is a different thing — 15, 25 or 30 by preset — and half
-/// of *its* frame is a whole frame or more of a 50/60 fps clip, so the seek
-/// landed on the frame before the one the preview froze on. Falls back to the
-/// export rate only when the clip's stream line states none.
-fn freeze_seek_rate(ffmpeg: &Path, input: &str, export_fps: f64) -> f64 {
-    crate::inference::video::probe(ffmpeg, Path::new(input))
-        .ok()
-        .map(|source| source.fps)
-        .filter(|fps| fps.is_finite() && *fps > 0.0)
-        .unwrap_or(export_fps)
-}
-
-/// Presentation duration implied by a plan (source + frozen time).
-pub fn plan_duration_sec(plan: &[PlanSegment]) -> f64 {
-    plan.iter()
-        .map(|s| match s {
-            PlanSegment::Source { start_sec, end_sec } => end_sec - start_sec,
-            PlanSegment::Freeze { duration_sec, .. } => *duration_sec,
-        })
-        .sum()
-}
-
-// ─── FFmpeg process helpers ────────────────────────────────────────────────
-
-/// Run FFmpeg to completion, buffering stderr; on failure surface its last
-/// line (the human-readable cause) in the error.
-fn run_ffmpeg_quiet(ffmpeg: &Path, args: &[String], cancelled: &AtomicBool) -> AppResult<()> {
-    let mut child = crate::utils::process::tied_command(ffmpeg)
-        .args(args)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| AppError::Internal(format!("Failed to execute ffmpeg: {e}")))?;
-
-    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
-    let stderr_handle = child.stderr.take().map(|mut stderr| {
-        let stderr_buf = Arc::clone(&stderr_buf);
-        thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = stderr.read_to_end(&mut buffer);
-            if let Ok(mut destination) = stderr_buf.lock() {
-                *destination = buffer;
-            }
-        })
-    });
-
-    let status = loop {
-        if cancelled.load(Ordering::Acquire) {
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Some(handle) = stderr_handle {
-                let _ = handle.join();
-            }
-            return Err(AppError::Internal("Burn-in export was cancelled".into()));
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(25)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                if let Some(handle) = stderr_handle {
-                    let _ = handle.join();
-                }
-                return Err(AppError::Internal(format!(
-                    "Failed to wait for ffmpeg: {error}"
-                )));
-            }
-        }
-    };
-    if let Some(handle) = stderr_handle {
-        let _ = handle.join();
-    }
-    if !status.success() {
-        let stderr = stderr_buf
-            .lock()
-            .ok()
-            .map(|buffer| String::from_utf8_lossy(&buffer).to_string())
-            .unwrap_or_default();
-        let last = stderr.lines().last().unwrap_or("Unknown error");
-        log::error!("ffmpeg step failed: {stderr}");
-        return Err(AppError::Internal(format!("ffmpeg failed: {last}")));
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_overlay_args(
-    video_input: &Path,
-    partial_output_path: &Path,
-    fps: f64,
-    candidate: &EncoderCandidate,
-) -> Vec<String> {
-    let mut args = [
-        "-y",
-        "-nostats",
-        "-loglevel",
-        "error",
-        "-i",
-        &video_input.to_string_lossy(),
-        "-f",
-        "image2pipe",
-        "-framerate",
-        &format!("{fps:.3}"),
-        "-i",
-        "pipe:0",
-        "-filter_complex",
-        "[0:v][1:v]overlay=shortest=1:format=auto",
-    ]
-    .iter()
-    .map(|value| value.to_string())
-    .collect::<Vec<_>>();
-    args.extend(candidate.args.iter().cloned());
-    args.extend(
-        [
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "copy",
-            "-map_metadata",
-            "0",
-            "-progress",
-            "pipe:1",
-            &partial_output_path.to_string_lossy(),
-        ]
-        .iter()
-        .map(|value| value.to_string()),
-    );
-    args
-}
-
-#[allow(clippy::too_many_arguments)]
-fn spawn_overlay_session(
-    app: &tauri::AppHandle,
-    export_id: &str,
-    ffmpeg: &Path,
-    video_input: &Path,
-    partial_output_path: &Path,
-    output_path: PathBuf,
-    work_dir: Option<PathBuf>,
-    fps: f64,
-    presentation_sec: f64,
-    expected_frame_count: u32,
-    candidate: &EncoderCandidate,
-    progress_base: f64,
-    progress_span: f64,
-) -> AppResult<BurnInSession> {
-    let args = build_overlay_args(video_input, partial_output_path, fps, candidate);
-    let mut command = Command::new(ffmpeg);
-    // Console hiding only: the session is fed by later commands, and Linux
-    // ties `tie_to_host`'s death signal to the spawning thread.
-    crate::utils::process::hide_console(&mut command);
-    let mut child = command
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            log::error!("Failed to spawn ffmpeg for burn-in: {e}");
-            AppError::Internal(format!("Failed to execute ffmpeg: {e}"))
-        })?;
-
-    let stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| AppError::Internal("Failed to open burn-in FFmpeg stdin".into()))?;
-
-    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
-    let stderr_handle = child.stderr.take().map(|mut stderr| {
-        let stderr_buf = Arc::clone(&stderr_buf);
-        thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = stderr.read_to_end(&mut buf);
-            if let Ok(mut locked) = stderr_buf.lock() {
-                *locked = buf;
-            }
-        })
-    });
-
-    let progress_handle = child.stdout.take().map(|stdout| {
-        let app = app.clone();
-        let export_id = export_id.to_string();
-        thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                let raw_time = line
-                    .strip_prefix("out_time_ms=")
-                    .or_else(|| line.strip_prefix("out_time_us="));
-                if let Some(raw) = raw_time {
-                    if let Ok(out_time_us) = raw.parse::<f64>() {
-                        if presentation_sec > 0.0 {
-                            let fraction =
-                                (out_time_us / (presentation_sec * 1_000_000.0)).clamp(0.0, 1.0);
-                            emit_burn_in_progress(
-                                &app,
-                                &export_id,
-                                "ffmpeg",
-                                progress_base + fraction * progress_span,
-                            );
-                        }
-                    }
-                }
-            }
-        })
-    });
-
-    Ok(BurnInSession {
-        child,
-        stdin: Some(stdin),
-        stderr_buf,
-        stderr_handle,
-        progress_handle,
-        expected_frame: 0,
-        expected_frame_count,
-        fps,
-        presentation_sec,
-        ffmpeg_path: ffmpeg.to_path_buf(),
-        output_path,
-        partial_output_path: partial_output_path.to_path_buf(),
-        work_dir,
-        encoder_name: candidate.name(),
     })
 }
 
-fn probe_burn_in_encoder(
-    ffmpeg: &Path,
-    video_input: &Path,
-    fps: f64,
-    first_overlay_png: &[u8],
-    candidate: &EncoderCandidate,
-    cancelled: &AtomicBool,
-) -> Result<(), String> {
-    let mut args = [
-        "-y".to_string(),
-        "-nostats".to_string(),
-        "-loglevel".to_string(),
-        "error".to_string(),
-        "-i".to_string(),
-        video_input.to_string_lossy().to_string(),
-        "-f".to_string(),
-        "image2pipe".to_string(),
-        "-framerate".to_string(),
-        format!("{fps:.3}"),
-        "-i".to_string(),
-        "pipe:0".to_string(),
-        "-filter_complex".to_string(),
-        "[0:v][1:v]overlay=shortest=1:format=auto".to_string(),
-    ]
-    .into_iter()
-    .collect::<Vec<_>>();
-    args.extend(candidate.args.iter().cloned());
-    args.extend([
-        "-pix_fmt".to_string(),
-        "yuv420p".to_string(),
-        "-frames:v".to_string(),
-        "1".to_string(),
-        "-an".to_string(),
-        "-f".to_string(),
-        "null".to_string(),
-        "-".to_string(),
-    ]);
+/// A panic elsewhere must not keep an export from being ended.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
-    let mut child = crate::utils::process::tied_command(ffmpeg)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("could not start FFmpeg: {error}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "could not open FFmpeg probe input".to_string())?;
-    let write_result = stdin.write_all(first_overlay_png);
-    drop(stdin);
+fn cancelled_error() -> AppError {
+    AppError::Internal("Burn-in export was cancelled".into())
+}
 
-    let stderr_buf = Arc::new(Mutex::new(Vec::new()));
-    let stderr_handle = child.stderr.take().map(|mut stderr| {
-        let stderr_buf = Arc::clone(&stderr_buf);
-        thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let read_result = stderr.read_to_end(&mut buffer);
-            if let Ok(mut destination) = stderr_buf.lock() {
-                *destination = buffer;
-                if let Err(error) = read_result {
-                    destination.extend_from_slice(
-                        format!("\nCould not read FFmpeg stderr: {error}").as_bytes(),
-                    );
-                }
-            }
+// ─── What FFmpeg is asked to do ────────────────────────────────────────────
+
+/// How many pictures last `seconds`. Less than a thousandth of a picture is a rounding error.
+fn frames_in(seconds: f64, fps: f64) -> f64 {
+    (seconds * fps - 0.001).ceil()
+}
+
+/// The valid holds as (source seconds, pictures).
+fn freezes(holds: &[BurnInHold], duration_sec: f64, fps: f64) -> Vec<(f64, f64)> {
+    holds
+        .iter()
+        .filter(|hold| {
+            hold.source_ms.is_finite()
+                && (0.0..=duration_sec * 1000.0).contains(&hold.source_ms)
+                && hold.hold_duration_ms.is_finite()
+                && hold.hold_duration_ms > 0.0
         })
-    });
-
-    if let Err(error) = write_result {
-        let _ = child.kill();
-        let _ = child.wait();
-        if let Some(handle) = stderr_handle {
-            let _ = handle.join();
-        }
-        return Err(format!("could not write first overlay frame: {error}"));
-    }
-
-    let deadline = std::time::Instant::now() + BURN_IN_ENCODER_PROBE_TIMEOUT;
-    let status = loop {
-        if cancelled.load(Ordering::Acquire) {
-            let _ = child.kill();
-            let _ = child.wait();
-            if let Some(handle) = stderr_handle {
-                let _ = handle.join();
-            }
-            return Err("export was cancelled".to_string());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                if let Some(handle) = stderr_handle {
-                    let _ = handle.join();
-                }
-                return Err("encoder initialization timed out".to_string());
-            }
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                if let Some(handle) = stderr_handle {
-                    let _ = handle.join();
-                }
-                return Err(format!("could not wait for encoder probe: {error}"));
-            }
-        }
-    };
-    if let Some(handle) = stderr_handle {
-        let _ = handle.join();
-    }
-    if status.success() {
-        return Ok(());
-    }
-    let stderr = stderr_buf
-        .lock()
-        .ok()
-        .map(|buffer| String::from_utf8_lossy(&buffer).to_string())
-        .unwrap_or_default();
-    Err(stderr
-        .lines()
-        .last()
-        .unwrap_or("unknown FFmpeg encoder error")
-        .to_string())
+        .map(|hold| {
+            (
+                hold.source_ms / 1000.0,
+                (hold.hold_duration_ms / 1000.0 * fps).round(),
+            )
+        })
+        .collect()
 }
 
-fn activate_burn_in_session(
-    app: &tauri::AppHandle,
-    export_id: &str,
-    pending: PendingBurnInSession,
-    first_overlay_png: &[u8],
-    cancelled: &AtomicBool,
-) -> AppResult<BurnInSession> {
-    let mut failures = Vec::new();
-    for candidate in &pending.candidates {
-        match probe_burn_in_encoder(
-            &pending.ffmpeg_path,
-            &pending.video_input,
-            pending.fps,
-            first_overlay_png,
-            candidate,
-            cancelled,
-        ) {
-            Ok(()) => match spawn_overlay_session(
-                app,
-                export_id,
-                &pending.ffmpeg_path,
-                &pending.video_input,
-                &pending.partial_output_path,
-                pending.output_path.clone(),
-                pending.work_dir.clone(),
-                pending.fps,
-                pending.presentation_sec,
-                pending.expected_frame_count,
-                candidate,
-                pending.progress_base,
-                pending.progress_span,
-            ) {
-                Ok(session) => {
-                    log::info!(
-                        "Burn-in selected encoder {} after first-frame initialization",
-                        candidate.name()
-                    );
-                    return Ok(session);
-                }
-                Err(error) => failures.push(format!("{}: {error}", candidate.name())),
-            },
-            Err(error) => {
-                log::warn!(
-                    "Burn-in encoder {} failed first-frame initialization; trying next candidate: {error}",
-                    candidate.name()
-                );
-                failures.push(format!("{}: {error}", candidate.name()));
-                if cancelled.load(Ordering::Acquire) {
-                    pending.cleanup_files();
-                    return Err(AppError::Internal("Burn-in export was cancelled".into()));
-                }
-            }
-        }
-    }
-    pending.cleanup_files();
-    Err(AppError::Internal(format!(
-        "All FFmpeg Burn-in encoders failed first-frame initialization: {}",
-        failures.join("; ")
-    )))
+/// The time stamp of a picture or a sound, moved back by all the freezes before it.
+///
+/// A hold's time is that of its frozen picture, rounded to a millisecond, so the picture
+/// itself stays where it is. FFmpeg cuts time stamps to whole units, hence the `round`.
+fn delayed_by(freezes: &[(f64, f64)], fps: f64) -> String {
+    let frames = freezes
+        .iter()
+        .map(|(at_sec, frames)| format!("gt(T,{:.3})*{frames}", at_sec + 0.001))
+        .collect::<Vec<_>>()
+        .join("+");
+    format!("'PTS+round(({frames})/({fps}*TB))'")
 }
 
-/// Parse `HH:MM:SS.xx` out of an FFmpeg `Duration: …` stderr line.
-fn parse_ffmpeg_duration(line: &str) -> Option<f64> {
-    let idx = line.find("Duration: ")?;
-    let ts = line[idx + 10..].split(',').next()?.trim();
-    let parts: Vec<&str> = ts.split(':').collect();
-    if parts.len() != 3 {
-        return None;
+/// Clip and drawings on the same grid of pictures, so that every drawing lies on the picture
+/// it was made for. `tpad` holds the last picture for as long as drawings arrive, which freezes
+/// it, and covers clips whose sound is longer than their picture; the drawings end the export.
+fn picture_graph(fps: f64, freezes: &[(f64, f64)], untagged_hd: bool) -> String {
+    let mut clip = Vec::new();
+    if untagged_hd {
+        clip.push(MARK_AS_BT709.to_string());
     }
-    let h: f64 = parts[0].parse().ok()?;
-    let m: f64 = parts[1].parse().ok()?;
-    let s: f64 = parts[2].parse().ok()?;
-    Some(h * 3600.0 + m * 60.0 + s)
+    if !freezes.is_empty() {
+        clip.push(format!("setpts={}", delayed_by(freezes, fps)));
+    }
+    clip.push(format!("fps={fps}:start_time=0"));
+    clip.push("tpad=stop=-1:stop_mode=clone".to_string());
+    format!(
+        "[0:v]{}[clip];[clip][1:v]overlay=shortest=1:format=auto",
+        clip.join(",")
+    )
 }
 
-/// Container duration of a media file, via `ffmpeg -i` stderr. Used as a
-/// post-export sanity check for the presentation timeline; `None` on any
-/// parse trouble (the check is best-effort, never fails an export).
-fn probe_duration_sec(ffmpeg: &Path, path: &Path) -> Option<f64> {
-    let out = crate::utils::process::tied_command(ffmpeg)
-        .arg("-hide_banner")
-        .arg("-i")
+/// The clip's sound with silence during the freezes.
+fn sound_graph(fps: f64, freezes: &[(f64, f64)]) -> String {
+    format!(
+        "[0:a]asetpts={},aresample=async=1:first_pts=0",
+        delayed_by(freezes, fps)
+    )
+}
+
+/// What `ffmpeg -i` prints about a file.
+fn describe(ffmpeg: &Path, path: &Path) -> AppResult<String> {
+    let output = tied_command(ffmpeg)
+        .args(["-hide_banner", "-i"])
         .arg(path)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
-        .ok()?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    stderr.lines().find_map(parse_ffmpeg_duration)
+        .map_err(|error| AppError::Internal(format!("Failed to execute ffmpeg: {error}")))?;
+    Ok(String::from_utf8_lossy(&output.stderr).to_string())
 }
 
-/// Does the input have at least one audio stream? Parses `ffmpeg -i` stream
-/// info from stderr — cheap and avoids an ffprobe dependency.
-fn input_has_audio(ffmpeg: &Path, input: &str) -> bool {
-    let output = crate::utils::process::tied_command(ffmpeg)
-        .args(["-hide_banner", "-i", input])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output();
-    match output {
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            stderr
-                .lines()
-                .any(|l| l.contains("Stream #") && l.contains("Audio:"))
-        }
-        Err(_) => false,
+fn has_sound(description: &str) -> bool {
+    description
+        .lines()
+        .any(|line| line.contains("Stream #") && line.contains("Audio:"))
+}
+
+/// Whether the clip is HD and does not say how its colours are coded, as in
+/// `yuv420p(progressive), 1920x1080`. With a tag it reads `yuv420p(tv, bt709, progressive)`.
+fn is_untagged_hd(description: &str) -> bool {
+    const MATRICES: [&str; 7] = [
+        "bt709",
+        "bt470bg",
+        "smpte170m",
+        "smpte240m",
+        "fcc",
+        "bt2020nc",
+        "bt2020c",
+    ];
+    let stream = regex::Regex::new(
+        r"Stream #.*Video:.*, (?:yuvj?|nv|p0)\w+(?:\(([^)]*))?.* (\d{2,5})x(\d{2,5})",
+    )
+    .expect("static regex");
+    let Some(found) = stream.captures(description) else {
+        return false;
+    };
+    let size = |group: usize| found[group].parse::<u32>().unwrap_or(0);
+    let tags = found.get(1).map_or("", |tags| tags.as_str());
+    let tagged = tags.split(", ").any(|tag| {
+        tag.split('/')
+            .next()
+            .is_some_and(|matrix| MATRICES.contains(&matrix))
+    });
+    !tagged && (size(2) >= 1280 || size(3) >= 720)
+}
+
+fn check_export_disk_space(clip: &Path, output: &Path, lengthened_by: f64) -> AppResult<()> {
+    let clip_bytes = std::fs::metadata(clip).map(|m| m.len()).unwrap_or(0);
+    let estimated = (clip_bytes as f64 * lengthened_by * 1.25).ceil() as u64;
+    let required = estimated.max(MIN_EXPORT_FREE_BYTES);
+    let folder = output.parent().unwrap_or_else(|| Path::new("."));
+    let available = crate::utils::disk::available_bytes(folder);
+    if available < required {
+        return Err(AppError::Validation(format!(
+            "Not enough disk space for burn-in export on {}: {:.1} GB available, approximately {:.1} GB required",
+            folder.display(),
+            available as f64 / 1_073_741_824.0,
+            required as f64 / 1_073_741_824.0
+        )));
     }
+    Ok(())
 }
 
-/// Encode uniform, concat-safe segments for the presentation timeline and
-/// return the concatenated base video's path inside `work_dir`.
-#[allow(clippy::too_many_arguments)]
-fn build_presentation_base(
-    app: &tauri::AppHandle,
-    export_id: &str,
-    ffmpeg: &Path,
-    input: &str,
-    work_dir: &Path,
-    plan: &[PlanSegment],
+/// One export as FFmpeg is asked for it, settled before the first drawing arrives.
+struct BurnInJob {
+    ffmpeg: PathBuf,
+    clip: PathBuf,
+    output: PathBuf,
+    /// Where FFmpeg writes. It lies beside `output`, which only a finished export replaces.
+    partial: PathBuf,
     fps: f64,
-    quality: BurnInQualityPreset,
-    progress_span: f64,
-    cancelled: &AtomicBool,
-) -> AppResult<PathBuf> {
-    if cancelled.load(Ordering::Acquire) {
-        return Err(AppError::Internal("Burn-in export was cancelled".into()));
-    }
-    // Intermediates use the requested preset but a slightly lower CRF so the
-    // final overlay re-encode doesn't compound visible loss.
-    let (preset, _) = quality.ffmpeg_args();
-    let has_audio = input_has_audio(ffmpeg, input);
-    let seek_fps = freeze_seek_rate(ffmpeg, input, fps);
+    picture: String,
+    /// None copies the clip's sound as it is.
+    sound: Option<String>,
+    frame_count: u32,
+    presentation_sec: f64,
+    candidates: Vec<EncoderCandidate>,
+}
 
-    let mut list_lines = Vec::new();
-    for (i, segment) in plan.iter().enumerate() {
-        let seg_path = work_dir.join(format!("seg_{i:04}.mp4"));
-        let seg_str = seg_path.to_string_lossy().to_string();
-        let mut args: Vec<String> = vec!["-y".into(), "-nostats".into()];
-        match segment {
-            PlanSegment::Source { start_sec, end_sec } => {
-                args.extend([
-                    "-ss".into(),
-                    format!("{start_sec:.3}"),
-                    "-to".into(),
-                    format!("{end_sec:.3}"),
-                    "-i".into(),
-                    input.into(),
-                ]);
-                if has_audio {
-                    // Uniform layout so the concat demuxer can stream-copy:
-                    // aac / 48 kHz / stereo on every segment.
-                    args.extend([
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-ar".into(),
-                        "48000".into(),
-                        "-ac".into(),
-                        "2".into(),
-                    ]);
-                } else {
-                    args.push("-an".into());
-                }
-            }
-            PlanSegment::Freeze {
-                at_sec,
-                duration_sec,
-            } => {
-                // Extract the exact frame (input seeking decodes to the
-                // requested timestamp — frame-accurate), then loop it.
-                let png_path = work_dir.join(format!("freeze_{i:04}.png"));
-                let png_str = png_path.to_string_lossy().to_string();
-                run_ffmpeg_quiet(
-                    ffmpeg,
-                    &[
-                        "-y".into(),
-                        "-nostats".into(),
-                        "-ss".into(),
-                        format!("{:.4}", freeze_seek_sec(*at_sec, seek_fps)),
-                        "-i".into(),
-                        input.into(),
-                        "-frames:v".into(),
-                        "1".into(),
-                        png_str.clone(),
-                    ],
-                    cancelled,
-                )?;
-                args.extend([
-                    "-loop".into(),
-                    "1".into(),
-                    "-framerate".into(),
-                    format!("{fps:.3}"),
-                    "-t".into(),
-                    format!("{duration_sec:.3}"),
-                    "-i".into(),
-                    png_str,
-                ]);
-                if has_audio {
-                    // Silent bed matching the source segments' layout.
-                    args.extend([
-                        "-f".into(),
-                        "lavfi".into(),
-                        "-t".into(),
-                        format!("{duration_sec:.3}"),
-                        "-i".into(),
-                        "anullsrc=r=48000:cl=stereo".into(),
-                        "-c:a".into(),
-                        "aac".into(),
-                        "-shortest".into(),
-                    ]);
-                } else {
-                    args.push("-an".into());
-                }
-            }
+impl BurnInJob {
+    fn plan(
+        request: &BurnInExportRequest,
+        ffmpeg: PathBuf,
+        candidates: Vec<EncoderCandidate>,
+    ) -> AppResult<Self> {
+        let (fps, duration_sec) = (request.fps, request.duration_sec);
+        if !fps.is_finite() || fps <= 0.0 {
+            return Err(AppError::Validation(format!(
+                "Invalid fps for burn-in export: {fps}"
+            )));
         }
-        // Uniform video encode on every segment — same codec parameters and
-        // constant frame rate are what make `concat -c copy` legal.
-        args.extend([
-            "-r".into(),
-            format!("{fps:.3}"),
-            "-fps_mode".into(),
-            "cfr".into(),
-            "-c:v".into(),
-            "libx264".into(),
-            "-preset".into(),
-            preset.into(),
-            "-crf".into(),
-            "17".into(),
-            "-pix_fmt".into(),
-            "yuv420p".into(),
-            seg_str.clone(),
-        ]);
-        run_ffmpeg_quiet(ffmpeg, &args, cancelled)?;
-        // concat list entries need quote-escaped paths.
-        list_lines.push(format!("file '{}'", seg_str.replace('\'', "'\\''")));
-        emit_burn_in_progress(
-            app,
-            export_id,
-            "ffmpeg",
-            ((i + 1) as f64 / plan.len() as f64) * progress_span,
-        );
+        if !duration_sec.is_finite() || duration_sec <= 0.0 {
+            return Err(AppError::Validation(format!(
+                "Invalid duration for burn-in export: {duration_sec}"
+            )));
+        }
+        uuid::Uuid::parse_str(&request.export_id)
+            .map_err(|_| AppError::Validation("Burn-in export id must be a UUID".into()))?;
+
+        let freezes = freezes(&request.holds, duration_sec, fps);
+        let frozen: f64 = freezes.iter().map(|(_, frames)| frames).sum();
+        let frame_count = frames_in(duration_sec, fps).max(1.0) + frozen;
+        let presentation_sec = duration_sec + frozen / fps;
+        if presentation_sec > MAX_EXPORT_DURATION_SEC || frame_count > MAX_EXPORT_FRAMES {
+            return Err(AppError::Validation(format!(
+                "Burn-in export exceeds the limit of {:.0} hours or {MAX_EXPORT_FRAMES} frames",
+                MAX_EXPORT_DURATION_SEC / 3600.0
+            )));
+        }
+
+        let clip = validate_path(&request.input_path)?;
+        let output = validate_parent_path(&request.output_path)?;
+        let file_name = output
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| AppError::Validation("Burn-in output filename is invalid".into()))?;
+        let partial =
+            output.with_file_name(format!(".{file_name}.{}.partial.mp4", request.export_id));
+        check_export_disk_space(&clip, &output, presentation_sec / duration_sec)?;
+
+        let description = describe(&ffmpeg, &clip)?;
+        Ok(Self {
+            picture: picture_graph(fps, &freezes, is_untagged_hd(&description)),
+            sound: (!freezes.is_empty() && has_sound(&description))
+                .then(|| sound_graph(fps, &freezes)),
+            ffmpeg,
+            clip,
+            output,
+            partial,
+            fps,
+            frame_count: frame_count as u32,
+            presentation_sec,
+            candidates,
+        })
     }
 
-    let list_path = work_dir.join("concat.txt");
-    std::fs::write(&list_path, list_lines.join("\n")).map_err(AppError::from)?;
+    /// Reads the clip and the piped drawings, and encodes what `graph` makes of them.
+    fn args(&self, graph: &str, candidate: &EncoderCandidate) -> Vec<String> {
+        let clip = self.clip.to_string_lossy();
+        let fps = self.fps.to_string();
+        let mut args = Vec::new();
+        args.extend(["-y", "-nostats", "-loglevel", "error", "-i", &clip].map(String::from));
+        args.extend(["-f", "image2pipe", "-framerate", &fps, "-i", "pipe:0"].map(String::from));
+        args.extend(["-filter_complex", graph].map(String::from));
+        args.extend(candidate.args.iter().cloned());
+        args.extend(["-pix_fmt", "yuv420p"].map(String::from));
+        args
+    }
 
-    let base_path = work_dir.join("base.mp4");
-    run_ffmpeg_quiet(
-        ffmpeg,
-        &[
-            "-y".into(),
-            "-nostats".into(),
-            "-f".into(),
-            "concat".into(),
-            "-safe".into(),
-            "0".into(),
-            "-i".into(),
-            list_path.to_string_lossy().to_string(),
-            "-c".into(),
-            "copy".into(),
-            base_path.to_string_lossy().to_string(),
-        ],
-        cancelled,
-    )?;
-    Ok(base_path)
+    fn export_args(&self, candidate: &EncoderCandidate) -> Vec<String> {
+        let mut args = match &self.sound {
+            Some(sound) => self.args(&format!("{};{sound}", self.picture), candidate),
+            None => self.args(&self.picture, candidate),
+        };
+        match &self.sound {
+            Some(_) => args.extend(["-c:a", "aac", "-ar", "48000", "-ac", "2"].map(String::from)),
+            None => args.extend(["-c:a", "copy"].map(String::from)),
+        }
+        args.extend(["-map_metadata", "0", "-progress", "pipe:1"].map(String::from));
+        args.push(self.partial.to_string_lossy().to_string());
+        args
+    }
+
+    /// Encodes one picture with `candidate`. FFmpeg also lists encoders whose driver or
+    /// graphics card is missing here, and only a real picture shows that.
+    fn try_encoder(
+        &self,
+        candidate: &EncoderCandidate,
+        first: &[u8],
+        cancelled: &AtomicBool,
+    ) -> AppResult<()> {
+        let mut args = self.args(&self.picture, candidate);
+        args.extend(["-frames:v", "1", "-an", "-f", "null", "-"].map(String::from));
+        let mut child = tied_command(&self.ffmpeg)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| AppError::Internal(format!("Failed to execute ffmpeg: {error}")))?;
+        let last_lines = child.stderr.take().map(keep_last_lines);
+        let input = child.stdin.take();
+        let first = first.to_vec();
+        // On a thread of its own: an encoder that hangs would not take it.
+        let writer = thread::spawn(move || {
+            input.map(|mut input| input.write_all(&first));
+        });
+
+        let deadline = Instant::now() + ENCODER_PROBE_TIMEOUT;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if cancelled.load(Ordering::Acquire) => break Err(cancelled_error()),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+                Ok(None) => {
+                    break Err(AppError::Internal(format!(
+                        "no picture within {} seconds",
+                        ENCODER_PROBE_TIMEOUT.as_secs()
+                    )))
+                }
+                Err(error) => break Err(AppError::from(error)),
+            }
+        };
+        if status.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = writer.join();
+        let last_lines = last_lines.and_then(|lines| lines.join().ok());
+        let status = status?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(failure(status, &last_lines.unwrap_or_default()))
+    }
+
+    fn start(&self, candidate: &EncoderCandidate, progress: Progress) -> AppResult<BurnInEncoder> {
+        let mut command = Command::new(&self.ffmpeg);
+        command
+            .args(self.export_args(candidate))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // FFmpeg runs on after the push that starts it.
+        let mut child = spawn_tied(command)
+            .map_err(|error| AppError::Internal(format!("Failed to execute ffmpeg: {error}")))?;
+        let presentation_us = self.presentation_sec * 1_000_000.0;
+        let progress_reader = child.stdout.take().map(|stdout| {
+            thread::spawn(move || {
+                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                    let written = line.strip_prefix("out_time_us=");
+                    if let Some(us) = written.and_then(|us| us.parse::<f64>().ok()) {
+                        progress(us / presentation_us * 100.0);
+                    }
+                }
+            })
+        });
+        Ok(BurnInEncoder {
+            input: child.stdin.take(),
+            last_lines: child.stderr.take().map(keep_last_lines),
+            progress_reader,
+            child,
+            next_frame: 0,
+            name: candidate.name(),
+            partial: self.partial.clone(),
+        })
+    }
 }
 
-fn partial_output_path(output_path: &Path, export_id: &str) -> AppResult<PathBuf> {
-    let parent = output_path
-        .parent()
-        .ok_or_else(|| AppError::Validation("Burn-in output has no parent directory".into()))?;
-    let file_name = output_path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| AppError::Validation("Burn-in output filename is invalid".into()))?;
-    Ok(parent.join(format!(".{file_name}.{export_id}.partial.mp4")))
+fn keep_last_lines(mut stderr: ChildStderr) -> thread::JoinHandle<VecDeque<String>> {
+    thread::spawn(move || {
+        let mut lines = VecDeque::new();
+        let mut reader = BufReader::new(&mut stderr);
+        let mut line = Vec::new();
+        while reader
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|read| read > 0)
+        {
+            if lines.len() == KEPT_STDERR_LINES {
+                lines.pop_front();
+            }
+            lines.push_back(String::from_utf8_lossy(&line).trim().to_string());
+            line.clear();
+        }
+        lines
+    })
 }
+
+/// Why FFmpeg failed, in its own words. It names the cause first, then what came of it.
+fn failure(status: ExitStatus, last_lines: &VecDeque<String>) -> AppError {
+    let reason = last_lines.front().cloned();
+    AppError::Internal(format!(
+        "FFmpeg failed: {}",
+        reason.unwrap_or_else(|| status.to_string())
+    ))
+}
+
+// ─── What the page sends ───────────────────────────────────────────────────
 
 fn validate_overlay_batch(
     expected_frame: u32,
     expected_frame_count: u32,
     start_frame: u32,
     frames: &[Vec<u8>],
-) -> AppResult<usize> {
+) -> AppResult<()> {
     if frames.is_empty() {
         return Err(AppError::Validation(
             "Burn-in overlay batch cannot be empty".into(),
@@ -1166,7 +517,7 @@ fn validate_overlay_batch(
             "Burn-in overlay batch exceeds {MAX_BATCH_BYTES} bytes"
         )));
     }
-    Ok(batch_bytes)
+    Ok(())
 }
 
 fn decode_base64_frame(encoded: &str) -> AppResult<Vec<u8>> {
@@ -1232,436 +583,335 @@ fn decode_base64_frame(encoded: &str) -> AppResult<Vec<u8>> {
     Ok(decoded)
 }
 
+// ─── A running export ──────────────────────────────────────────────────────
+
+/// FFmpeg while it takes drawings. Dropping it ends FFmpeg and deletes what it has written.
+struct BurnInEncoder {
+    child: Child,
+    /// Out of here while a drawing is being written, see [`BurnInSession::push`].
+    input: Option<ChildStdin>,
+    last_lines: Option<thread::JoinHandle<VecDeque<String>>>,
+    progress_reader: Option<thread::JoinHandle<()>>,
+    next_frame: u32,
+    name: &'static str,
+    partial: PathBuf,
+}
+
+impl BurnInEncoder {
+    /// How FFmpeg ended. It has to have exited already.
+    fn result(&mut self) -> AppResult<()> {
+        let status = self.child.wait().map_err(AppError::from)?;
+        if let Some(reader) = self.progress_reader.take() {
+            let _ = reader.join();
+        }
+        let last_lines = self.last_lines.take().and_then(|lines| lines.join().ok());
+        let last_lines = last_lines.unwrap_or_default();
+        if !last_lines.is_empty() {
+            log::warn!("Burn-in FFmpeg said: {last_lines:?}");
+        }
+        if status.success() {
+            return Ok(());
+        }
+        Err(failure(status, &last_lines))
+    }
+}
+
+impl Drop for BurnInEncoder {
+    fn drop(&mut self) {
+        self.input.take();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if let Err(error) = std::fs::remove_file(&self.partial) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                log::warn!("Failed to remove partial burn-in output: {error}");
+            }
+        }
+    }
+}
+
+struct BurnInSession {
+    job: BurnInJob,
+    owner_window_label: String,
+    progress: Progress,
+    cancelled: AtomicBool,
+    /// None until the first drawing has chosen the encoder, and after the end.
+    encoder: Mutex<Option<BurnInEncoder>>,
+}
+
+impl BurnInSession {
+    fn new(job: BurnInJob, owner_window_label: String, progress: Progress) -> Self {
+        Self {
+            job,
+            owner_window_label,
+            progress,
+            cancelled: AtomicBool::new(false),
+            encoder: Mutex::new(None),
+        }
+    }
+
+    /// Starts FFmpeg with the first encoder that works here. It is never changed afterwards,
+    /// because the drawings are not kept and could not be sent again.
+    fn start(&self, first: &[u8]) -> AppResult<BurnInEncoder> {
+        let mut failures = Vec::new();
+        for candidate in &self.job.candidates {
+            let started = self
+                .job
+                .try_encoder(candidate, first, &self.cancelled)
+                .and_then(|()| self.job.start(candidate, Arc::clone(&self.progress)));
+            match started {
+                Ok(encoder) => {
+                    log::info!("Burn-in export uses {}", encoder.name);
+                    return Ok(encoder);
+                }
+                Err(_) if self.cancelled.load(Ordering::Acquire) => return Err(cancelled_error()),
+                Err(error) => {
+                    log::warn!("Burn-in export cannot use {}: {error}", candidate.name());
+                    failures.push(format!("{}: {error}", candidate.name()));
+                }
+            }
+        }
+        Err(AppError::Internal(format!(
+            "No encoder could start the burn-in export: {}",
+            failures.join("; ")
+        )))
+    }
+
+    fn push(&self, start_frame: u32, frames: &[Vec<u8>]) -> AppResult<u32> {
+        let mut running = lock(&self.encoder);
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(cancelled_error());
+        }
+        let next_frame = running.as_ref().map_or(0, |encoder| encoder.next_frame);
+        validate_overlay_batch(next_frame, self.job.frame_count, start_frame, frames)?;
+        let encoder = match running.take() {
+            Some(encoder) => encoder,
+            None => self.start(&frames[0])?,
+        };
+        let input = running.insert(encoder).input.take();
+        let mut input =
+            input.ok_or_else(|| AppError::Validation("Burn-in export is still writing".into()))?;
+
+        // FFmpeg can keep this waiting. `end` must be able to get at it meanwhile.
+        drop(running);
+        let written = frames
+            .iter()
+            .try_for_each(|frame| input.write_all(frame))
+            .and_then(|()| input.flush());
+
+        if let Err(error) = written {
+            // The pipe breaks when FFmpeg exits; the reason is in what it printed.
+            self.wait()?;
+            return Err(AppError::Internal(format!(
+                "FFmpeg ended before the last drawing: {error}"
+            )));
+        }
+        let mut running = lock(&self.encoder);
+        let encoder = running.as_mut().ok_or_else(cancelled_error)?;
+        encoder.input = Some(input);
+        encoder.next_frame += frames.len() as u32;
+        Ok(encoder.next_frame)
+    }
+
+    fn finish(&self, frame_count: u32) -> AppResult<String> {
+        {
+            let mut running = lock(&self.encoder);
+            let encoder = running.as_mut().ok_or_else(|| {
+                AppError::Validation("Burn-in export received no drawings".into())
+            })?;
+            let (expected, received) = (self.job.frame_count, encoder.next_frame);
+            if frame_count != expected || received != expected {
+                return Err(AppError::Validation(format!(
+                    "Incomplete burn-in overlay stream: expected {expected}, received {received}, finish reported {frame_count}"
+                )));
+            }
+            encoder.input.take();
+        }
+        let encoder = self.wait()?;
+
+        let partial = &self.job.partial;
+        if !std::fs::metadata(partial).is_ok_and(|metadata| metadata.len() > 0) {
+            return Err(AppError::Internal(
+                "FFmpeg completed without a non-empty Burn-in output".into(),
+            ));
+        }
+        crate::utils::fs::replace(partial, &self.job.output)?;
+        let output = self.job.output.to_string_lossy().to_string();
+        log::info!("Burn-in export complete with {}: {output}", encoder.name);
+        (self.progress)(100.0);
+        Ok(output)
+    }
+
+    /// Waits until FFmpeg has exited by itself, or `end` has ended it.
+    fn wait(&self) -> AppResult<BurnInEncoder> {
+        loop {
+            let mut running = lock(&self.encoder);
+            let encoder = running.as_mut().ok_or_else(cancelled_error)?;
+            if encoder.child.try_wait()?.is_some() {
+                break;
+            }
+            drop(running);
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut encoder = lock(&self.encoder).take().ok_or_else(cancelled_error)?;
+        encoder.result()?;
+        Ok(encoder)
+    }
+
+    /// Ends the export, even while FFmpeg keeps a push waiting.
+    fn end(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        drop(lock(&self.encoder).take());
+    }
+}
+
+#[derive(Default)]
+pub struct BurnInExportManager {
+    sessions: Mutex<HashMap<String, Arc<BurnInSession>>>,
+}
+
+impl BurnInExportManager {
+    fn add(&self, export_id: &str, session: BurnInSession) -> AppResult<()> {
+        let mut sessions = lock(&self.sessions);
+        if sessions.contains_key(export_id) {
+            return Err(AppError::Validation(format!(
+                "Burn-in export id is already active: {export_id}"
+            )));
+        }
+        sessions.insert(export_id.to_string(), Arc::new(session));
+        Ok(())
+    }
+
+    fn get(&self, export_id: &str) -> AppResult<Arc<BurnInSession>> {
+        lock(&self.sessions).get(export_id).cloned().ok_or_else(|| {
+            AppError::NotFound(format!("Burn-in export session not found: {export_id}"))
+        })
+    }
+
+    /// Takes the next drawings. An export that cannot go on is ended and leaves nothing behind.
+    fn push(&self, export_id: &str, start_frame: u32, frames_base64: &[String]) -> AppResult<u32> {
+        let session = self.get(export_id)?;
+        let pushed = frames_base64
+            .iter()
+            .map(|frame| decode_base64_frame(frame))
+            .collect::<AppResult<Vec<_>>>()
+            .and_then(|frames| session.push(start_frame, &frames));
+        if pushed.is_err() {
+            self.end(export_id);
+        }
+        pushed
+    }
+
+    fn finish(&self, export_id: &str, frame_count: u32) -> AppResult<String> {
+        let finished = self.get(export_id)?.finish(frame_count);
+        self.end(export_id);
+        finished
+    }
+
+    /// Ends every export for which `ends` is true.
+    fn end_where(&self, ends: impl Fn(&str, &BurnInSession) -> bool) {
+        let mut ended = Vec::new();
+        lock(&self.sessions).retain(|export_id, session| {
+            let ends = ends(export_id, session);
+            if ends {
+                ended.push(Arc::clone(session));
+            }
+            !ends
+        });
+        for session in ended {
+            session.end();
+        }
+    }
+
+    fn end(&self, export_id: &str) {
+        self.end_where(|id, _| id == export_id);
+    }
+
+    pub fn force_stop(&self) {
+        self.end_where(|_, _| true);
+    }
+
+    /// Native lifecycle backstop for a webview that disappears before its
+    /// frontend close guard can finish cancellation.
+    pub fn abort_for_window(&self, window_label: &str) {
+        self.end_where(|_, session| session.owner_window_label == window_label);
+    }
+}
+
+// ─── Commands ──────────────────────────────────────────────────────────────
+
 #[tauri::command]
 #[specta]
 pub async fn begin_burn_in_export(
     window: Window,
-    app: tauri::AppHandle,
-    manager: State<'_, BurnInExportManager>,
+    app: AppHandle,
     request: BurnInExportRequest,
 ) -> AppResult<BurnInSessionInfo> {
-    let BurnInExportRequest {
-        input_path,
-        output_path,
-        fps,
-        duration_sec,
-        quality,
-        export_id,
-        holds,
-    } = request;
-
-    if !fps.is_finite() || fps <= 0.0 {
-        return Err(AppError::Validation(format!(
-            "Invalid fps for burn-in export: {fps}"
-        )));
-    }
-    if !duration_sec.is_finite() || duration_sec <= 0.0 {
-        return Err(AppError::Validation(format!(
-            "Invalid duration for burn-in export: {duration_sec}"
-        )));
-    }
-    validate_export_extent(duration_sec, fps)?;
-    if export_id.trim().is_empty() {
-        return Err(AppError::Validation(
-            "Burn-in export id cannot be empty".into(),
-        ));
-    }
-    uuid::Uuid::parse_str(&export_id)
-        .map_err(|_| AppError::Validation("Burn-in export id must be a UUID".into()))?;
-
-    let input_canonical = validate_path(&input_path)?;
-    let input_path_str = input_canonical.to_string_lossy().to_string();
-    let output_canonical = validate_parent_path(&output_path)?;
-    let partial_output = partial_output_path(&output_canonical, &export_id)?;
-    if let Err(error) = std::fs::remove_file(&partial_output) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            return Err(AppError::from(error));
-        }
-    }
-
-    let ffmpeg = get_ffmpeg_path()?;
-    let candidates = offline_encoder_candidates(quality.encoder_job())?;
-    emit_burn_in_progress(&app, &export_id, "ffmpeg", 0.0);
-
-    let plan = build_segment_plan(duration_sec, &holds);
-    let has_freezes = plan.iter().any(|s| matches!(s, PlanSegment::Freeze { .. }));
-    let presentation_sec = plan_duration_sec(&plan);
-    let expected_frame_count = validate_export_extent(presentation_sec, fps)?;
-    let work_root = if has_freezes {
-        let root = app_burn_in_root(&app)?;
-        std::fs::create_dir_all(&root).map_err(AppError::from)?;
-        Some(root)
-    } else {
-        None
-    };
-    check_export_disk_space(
-        &input_canonical,
-        &output_canonical,
-        work_root.as_deref(),
-        presentation_sec,
-        duration_sec,
-        has_freezes,
-    )?;
-    let slot = manager.reserve(&export_id, window.label())?;
-
-    let prep_app = app.clone();
-    let prep_export_id = export_id.clone();
-    let prep_ffmpeg = ffmpeg.clone();
-    let prep_input_path_str = input_path_str.clone();
-    let prep_input_canonical = input_canonical.clone();
-    let prep_partial_output = partial_output.clone();
-    let prep_output_canonical = output_canonical.clone();
-    let prep_plan = plan.clone();
-    let prep_slot = Arc::clone(&slot);
-    let prep_candidates = candidates;
-    let preparation_task =
-        tauri::async_runtime::spawn_blocking(move || -> AppResult<PendingBurnInSession> {
-            let (video_input, work_dir, progress_base, progress_span) = if has_freezes {
-                let work_dir =
-                    app_burn_in_root(&prep_app)?.join(format!("segments-{prep_export_id}"));
-                if let Err(error) = std::fs::remove_dir_all(&work_dir) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        return Err(AppError::from(error));
-                    }
-                }
-                std::fs::create_dir_all(&work_dir).map_err(AppError::from)?;
-                let base = build_presentation_base(
-                    &prep_app,
-                    &prep_export_id,
-                    &prep_ffmpeg,
-                    &prep_input_path_str,
-                    &work_dir,
-                    &prep_plan,
-                    fps,
-                    quality,
-                    60.0,
-                    &prep_slot.cancelled,
-                )?;
-                (base, Some(work_dir), 60.0, 40.0)
-            } else {
-                (prep_input_canonical, None, 0.0, 100.0)
-            };
-
-            Ok(PendingBurnInSession {
-                ffmpeg_path: prep_ffmpeg,
-                video_input,
-                output_path: prep_output_canonical,
-                partial_output_path: prep_partial_output,
-                work_dir,
-                fps,
-                presentation_sec,
-                expected_frame_count,
-                progress_base,
-                progress_span,
-                candidates: prep_candidates,
-            })
-        });
-    let preparation = preparation_task.await.unwrap_or_else(|error| {
-        Err(AppError::Internal(format!(
-            "Burn-in preparation task failed: {error}"
-        )))
-    });
-
-    match preparation {
-        Ok(pending) => {
-            let mut guard = slot
-                .session
-                .lock()
-                .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-            if slot.cancelled.load(Ordering::Acquire) {
-                drop(guard);
-                pending.cleanup_files();
-                return Err(AppError::Internal("Burn-in export was cancelled".into()));
-            }
-            *guard = Some(BurnInSessionState::Pending(pending));
-            Ok(BurnInSessionInfo {
-                export_id,
-                expected_frame_count,
-            })
-        }
-        Err(error) => {
-            manager.remove_if(&export_id, &slot);
-            if let Err(cleanup_error) = std::fs::remove_file(&partial_output) {
-                if cleanup_error.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!("Failed to clean partial burn-in output: {cleanup_error}");
-                }
-            }
-            let work_dir = app_burn_in_root(&app)?.join(format!("segments-{export_id}"));
-            if let Err(cleanup_error) = std::fs::remove_dir_all(work_dir) {
-                if cleanup_error.kind() != std::io::ErrorKind::NotFound {
-                    log::warn!("Failed to clean burn-in work dir: {cleanup_error}");
-                }
-            }
-            Err(error)
-        }
-    }
+    let owner = window.label().to_string();
+    blocking::run(app, move |app| {
+        let candidates = offline_encoder_candidates(request.quality.encoder_job())?;
+        let job = BurnInJob::plan(&request, get_ffmpeg_path()?, candidates)?;
+        let export_id = request.export_id;
+        let expected_frame_count = job.frame_count;
+        let session = BurnInSession::new(job, owner, progress_events(app, &export_id));
+        app.state::<BurnInExportManager>()
+            .add(&export_id, session)?;
+        Ok(BurnInSessionInfo {
+            export_id,
+            expected_frame_count,
+        })
+    })
+    .await
 }
 
 #[tauri::command]
 #[specta]
 pub async fn push_burn_in_overlay_batch(
-    app: tauri::AppHandle,
-    manager: State<'_, BurnInExportManager>,
+    app: AppHandle,
     export_id: String,
     start_frame: u32,
     frames_base64: Vec<String>,
 ) -> AppResult<u32> {
-    if frames_base64.is_empty() || frames_base64.len() > MAX_BATCH_FRAMES {
-        return Err(AppError::Validation(format!(
-            "Burn-in overlay batch must contain 1..={MAX_BATCH_FRAMES} frames"
-        )));
-    }
-    let frames = frames_base64
-        .iter()
-        .map(|frame| decode_base64_frame(frame))
-        .collect::<AppResult<Vec<_>>>()?;
-    let slot = manager.get(&export_id)?;
-    let write_slot = Arc::clone(&slot);
-    let write_export_id = export_id.clone();
-    let write_app = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || -> AppResult<u32> {
-        let mut guard = write_slot
-            .session
-            .lock()
-            .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-        let pending_expected = match guard.as_ref() {
-            Some(BurnInSessionState::Pending(pending)) => Some(pending.expected_frame_count),
-            Some(BurnInSessionState::Active(_)) => None,
-            None => {
-                return Err(AppError::Validation(format!(
-                    "Burn-in export is activating: {write_export_id}"
-                )))
-            }
-        };
-        if let Some(expected_frame_count) = pending_expected {
-            validate_overlay_batch(0, expected_frame_count, start_frame, &frames)?;
-            let Some(BurnInSessionState::Pending(pending)) = guard.take() else {
-                unreachable!()
-            };
-            drop(guard);
-
-            let mut session = activate_burn_in_session(
-                &write_app,
-                &write_export_id,
-                pending,
-                &frames[0],
-                &write_slot.cancelled,
-            )?;
-            let write_result = (|| -> std::io::Result<()> {
-                let stdin = session.stdin.as_mut().ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::BrokenPipe, "FFmpeg input is closed")
-                })?;
-                for frame in &frames {
-                    stdin.write_all(frame)?;
-                }
-                stdin.flush()
-            })();
-            if let Err(error) = write_result {
-                session.abort();
-                return Err(AppError::Internal(format!(
-                    "Failed to start the selected Burn-in encoder: {error}"
-                )));
-            }
-            session.expected_frame = frames.len() as u32;
-            if write_slot.cancelled.load(Ordering::Acquire) {
-                session.abort();
-                return Err(AppError::Internal("Burn-in export was cancelled".into()));
-            }
-            let expected_frame = session.expected_frame;
-            let mut guard = write_slot
-                .session
-                .lock()
-                .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-            *guard = Some(BurnInSessionState::Active(session));
-            return Ok(expected_frame);
-        }
-
-        let Some(BurnInSessionState::Active(session)) = guard.as_mut() else {
-            unreachable!()
-        };
-        validate_overlay_batch(
-            session.expected_frame,
-            session.expected_frame_count,
-            start_frame,
-            &frames,
-        )?;
-        let write_result = (|| -> std::io::Result<()> {
-            let stdin = session.stdin.as_mut().ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "FFmpeg input is closed")
-            })?;
-            for frame in &frames {
-                stdin.write_all(frame)?;
-            }
-            stdin.flush()
-        })();
-        if let Err(error) = write_result {
-            let failed = guard.take();
-            drop(guard);
-            if let Some(state) = failed {
-                state.abort();
-            }
-            return Err(AppError::Internal(format!(
-                "Failed to stream burn-in overlay frames: {error}"
-            )));
-        }
-        session.expected_frame += frames.len() as u32;
-        Ok(session.expected_frame)
+    blocking::run(app, move |app| {
+        app.state::<BurnInExportManager>()
+            .push(&export_id, start_frame, &frames_base64)
     })
     .await
-    .map_err(|error| AppError::Internal(format!("Burn-in stream task failed: {error}")))?;
-    if result.is_err() {
-        manager.remove_if(&export_id, &slot);
-    }
-    result
 }
 
 #[tauri::command]
 #[specta]
 pub async fn finish_burn_in_export(
-    app: tauri::AppHandle,
-    manager: State<'_, BurnInExportManager>,
+    app: AppHandle,
     export_id: String,
     frame_count: u32,
 ) -> AppResult<String> {
-    let slot = manager.take(&export_id)?;
-    // Waits for FFmpeg to drain and finalise the file, probes it and moves it
-    // into place: blocking work, so off the async runtime.
-    let finish_export_id = export_id.clone();
-    let output = tauri::async_runtime::spawn_blocking(move || {
-        finish_burn_in_session(&slot, &finish_export_id, frame_count)
+    blocking::run(app, move |app| {
+        app.state::<BurnInExportManager>()
+            .finish(&export_id, frame_count)
     })
     .await
-    .map_err(|error| AppError::Internal(format!("Burn-in finish task failed: {error}")))??;
-    emit_burn_in_progress(&app, &export_id, "ffmpeg", 100.0);
-    Ok(output)
-}
-
-fn finish_burn_in_session(
-    slot: &BurnInSessionSlot,
-    export_id: &str,
-    frame_count: u32,
-) -> AppResult<String> {
-    let mut guard = slot
-        .session
-        .lock()
-        .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?;
-    let state = guard.take().ok_or_else(|| {
-        AppError::Validation(format!("Burn-in export is still preparing: {export_id}"))
-    })?;
-    drop(guard);
-    let mut session = match state {
-        BurnInSessionState::Active(session) => session,
-        BurnInSessionState::Pending(pending) => {
-            pending.cleanup_files();
-            return Err(AppError::Validation(
-                "Burn-in export received no overlay frames".into(),
-            ));
-        }
-    };
-
-    if frame_count != session.expected_frame_count || session.expected_frame != frame_count {
-        let expected = session.expected_frame_count;
-        let received = session.expected_frame;
-        session.abort();
-        return Err(AppError::Validation(format!(
-            "Incomplete burn-in overlay stream: expected {expected}, received {received}, finish reported {frame_count}"
-        )));
-    }
-
-    session.close_input();
-    let status = match session.child.wait() {
-        Ok(status) => status,
-        Err(error) => {
-            let _ = session.child.kill();
-            let _ = session.child.wait();
-            session.join_readers();
-            session.cleanup_files();
-            return Err(AppError::Internal(format!(
-                "Failed to wait for burn-in FFmpeg: {error}"
-            )));
-        }
-    };
-    session.join_readers();
-
-    if !status.success() {
-        let stderr = session
-            .stderr_buf
-            .lock()
-            .ok()
-            .map(|buffer| String::from_utf8_lossy(&buffer).to_string())
-            .unwrap_or_default();
-        let last = stderr.lines().last().unwrap_or("Unknown error");
-        log::error!("Burn-in FFmpeg failed: {stderr}");
-        session.cleanup_files();
-        return Err(AppError::Internal(format!("FFmpeg failed: {last}")));
-    }
-
-    if !std::fs::metadata(&session.partial_output_path).is_ok_and(|metadata| metadata.len() > 0) {
-        session.cleanup_files();
-        return Err(AppError::Internal(
-            "FFmpeg completed without a non-empty Burn-in output".into(),
-        ));
-    }
-
-    if let Some(actual) = probe_duration_sec(&session.ffmpeg_path, &session.partial_output_path) {
-        let tolerance = 1.5 / session.fps;
-        if (actual - session.presentation_sec).abs() > tolerance {
-            log::warn!(
-                "Burn-in presentation duration mismatch: expected {:.3}s, got {actual:.3}s",
-                session.presentation_sec
-            );
-        }
-    }
-
-    if let Err(error) =
-        crate::utils::fs::replace(&session.partial_output_path, &session.output_path)
-    {
-        session.cleanup_files();
-        return Err(error);
-    }
-    if let Some(work_dir) = &session.work_dir {
-        if let Err(error) = std::fs::remove_dir_all(work_dir) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("Failed to clean burn-in work dir: {error}");
-            }
-        }
-    }
-
-    let output = session.output_path.to_string_lossy().to_string();
-    log::info!(
-        "Burn-in export complete with {}: {output}",
-        session.encoder_name
-    );
-    Ok(output)
 }
 
 #[tauri::command]
 #[specta]
-pub async fn cancel_burn_in_export(
-    manager: State<'_, BurnInExportManager>,
-    export_id: String,
-) -> AppResult<()> {
-    let Some(slot) = manager.take_optional(&export_id) else {
-        return Ok(());
-    };
-    slot.cancelled.store(true, Ordering::Release);
-    let session = slot
-        .session
-        .lock()
-        .map_err(|_| AppError::Internal("Burn-in session is poisoned".into()))?
-        .take();
-    if let Some(session) = session {
-        // Kills and reaps FFmpeg and deletes the work files: off the runtime.
-        tauri::async_runtime::spawn_blocking(move || session.abort())
-            .await
-            .map_err(|error| AppError::Internal(format!("Burn-in cancel task failed: {error}")))?;
-    }
-    Ok(())
+pub async fn cancel_burn_in_export(app: AppHandle, export_id: String) -> AppResult<()> {
+    blocking::run(app, move |app| {
+        app.state::<BurnInExportManager>().end(&export_id);
+        Ok(())
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::ffmpeg_encoder::EncoderKind;
+    use tempfile::TempDir;
+
+    const NTSC: f64 = 30_000.0 / 1001.0;
+    const EXPORT_ID: &str = "0b8f6f0c-4a53-4c3e-9d8a-2f1f1d0c7a11";
+    const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    const PNG_SIGNATURE_BASE64: &str = "iVBORw0KGgo=";
 
     fn hold(source_ms: f64, hold_duration_ms: f64) -> BurnInHold {
         BurnInHold {
@@ -1670,475 +920,641 @@ mod tests {
         }
     }
 
-    #[test]
-    fn plan_without_holds_is_one_source_segment() {
-        let plan = build_segment_plan(60.0, &[]);
-        assert_eq!(
-            plan,
-            vec![PlanSegment::Source {
-                start_sec: 0.0,
-                end_sec: 60.0
-            }]
-        );
+    fn candidate(kind: EncoderKind, args: &str) -> EncoderCandidate {
+        EncoderCandidate {
+            kind,
+            args: args.split(' ').map(String::from).collect(),
+        }
     }
 
-    #[test]
-    fn plan_alternates_source_and_freeze() {
-        let plan = build_segment_plan(60.0, &[hold(10_000.0, 4_000.0), hold(30_000.0, 2_000.0)]);
-        assert_eq!(
-            plan,
-            vec![
-                PlanSegment::Source {
-                    start_sec: 0.0,
-                    end_sec: 10.0
-                },
-                PlanSegment::Freeze {
-                    at_sec: 10.0,
-                    duration_sec: 4.0
-                },
-                PlanSegment::Source {
-                    start_sec: 10.0,
-                    end_sec: 30.0
-                },
-                PlanSegment::Freeze {
-                    at_sec: 30.0,
-                    duration_sec: 2.0
-                },
-                PlanSegment::Source {
-                    start_sec: 30.0,
-                    end_sec: 60.0
-                },
-            ]
-        );
+    fn x264() -> EncoderCandidate {
+        candidate(EncoderKind::X264, "-c:v libx264 -preset ultrafast -crf 18")
     }
 
-    #[test]
-    fn plan_handles_hold_at_zero_and_unsorted_input() {
-        let plan = build_segment_plan(20.0, &[hold(5_000.0, 1_000.0), hold(0.0, 2_000.0)]);
-        assert_eq!(
-            plan,
-            vec![
-                PlanSegment::Freeze {
-                    at_sec: 0.0,
-                    duration_sec: 2.0
-                },
-                PlanSegment::Source {
-                    start_sec: 0.0,
-                    end_sec: 5.0
-                },
-                PlanSegment::Freeze {
-                    at_sec: 5.0,
-                    duration_sec: 1.0
-                },
-                PlanSegment::Source {
-                    start_sec: 5.0,
-                    end_sec: 20.0
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn plan_drops_invalid_holds() {
-        let plan = build_segment_plan(
-            10.0,
-            &[
-                hold(f64::NAN, 1_000.0),
-                hold(-5.0, 1_000.0),
-                hold(3_000.0, 0.0),
-                hold(3_000.0, -1.0),
-                hold(50_000.0, 1_000.0), // beyond the clip
-            ],
-        );
-        assert_eq!(
-            plan,
-            vec![PlanSegment::Source {
-                start_sec: 0.0,
-                end_sec: 10.0
-            }]
-        );
-    }
-
-    #[test]
-    fn plan_allows_hold_at_clip_end() {
-        let plan = build_segment_plan(10.0, &[hold(10_000.0, 2_000.0)]);
-        assert_eq!(
-            plan,
-            vec![
-                PlanSegment::Source {
-                    start_sec: 0.0,
-                    end_sec: 10.0
-                },
-                PlanSegment::Freeze {
-                    at_sec: 10.0,
-                    duration_sec: 2.0
-                },
-            ]
-        );
-    }
-
-    #[test]
-    fn plan_duration_matches_presentation_duration() {
-        let plan = build_segment_plan(60.0, &[hold(10_000.0, 4_000.0), hold(30_000.0, 2_000.0)]);
-        assert!((plan_duration_sec(&plan) - 66.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn export_extent_allows_long_matches_but_rejects_runaway_jobs() {
-        assert_eq!(validate_export_extent(90.0 * 60.0, 60.0).unwrap(), 324_000);
-        assert!(validate_export_extent(MAX_EXPORT_DURATION_SEC + 1.0, 25.0).is_err());
-        assert!(validate_export_extent(20_000.0, 60.0).is_err());
-    }
-
-    #[test]
-    fn parses_ffmpeg_duration_lines() {
-        let line = "  Duration: 00:01:06.04, start: 0.000000, bitrate: 4523 kb/s";
-        let parsed = parse_ffmpeg_duration(line).unwrap();
-        assert!((parsed - 66.04).abs() < 1e-9);
-        assert_eq!(parse_ffmpeg_duration("no duration here"), None);
-        assert_eq!(parse_ffmpeg_duration("Duration: N/A, start"), None);
+    fn unusable(kind: EncoderKind) -> EncoderCandidate {
+        candidate(kind, "-c:v no_such_encoder")
     }
 
     fn png(bytes: usize) -> Vec<u8> {
-        let mut frame = vec![0; bytes.max(8)];
-        frame[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        let mut frame = PNG_SIGNATURE.to_vec();
+        frame.resize(bytes.max(8), 0);
         frame
     }
 
-    fn x264_candidate(preset: &str, crf: &str) -> EncoderCandidate {
-        EncoderCandidate {
-            kind: crate::commands::ffmpeg_encoder::EncoderKind::X264,
-            args: ["-c:v", "libx264", "-preset", preset, "-crf", crf]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
+    /// A folder for one export, and the FFmpeg that makes its clip.
+    struct Bench {
+        ffmpeg: PathBuf,
+        folder: TempDir,
+    }
+
+    impl Bench {
+        /// None on a computer without FFmpeg.
+        fn new() -> Option<Self> {
+            Some(Self {
+                ffmpeg: get_ffmpeg_path().ok()?,
+                folder: tempfile::tempdir().unwrap(),
+            })
+        }
+
+        fn file(&self, name: &str) -> PathBuf {
+            self.folder.path().join(name)
+        }
+
+        /// Runs FFmpeg in the folder.
+        fn run(&self, args: &str) -> Vec<u8> {
+            let output = tied_command(&self.ffmpeg)
+                .args(["-v", "error", "-y"])
+                .args(args.split_whitespace())
+                .current_dir(self.folder.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args}: {output:?}");
+            output.stdout
+        }
+
+        /// A clip whose picture `n` has a bright bar in column `n % 40` of its upper half,
+        /// with a tone of `sound_sec`.
+        fn numbered_clip(&self, name: &str, rate: &str, sec: f64, sound_sec: f64) -> PathBuf {
+            self.run(&format!(
+                "-f lavfi -i color=black:s=320x64:r={rate}:d={sec}
+                 -f lavfi -i sine=440:r=48000:d={sound_sec}
+                 -vf geq=lum='if(lt(Y,32)*eq(floor(X/8),mod(N,40)),235,16)':cb=128:cr=128
+                 -c:v libx264 -preset ultrafast -crf 10 -pix_fmt yuv420p -c:a aac {name}"
+            ));
+            self.file(name)
+        }
+
+        /// 40 drawings. Number `n` has a bright bar in column `n` of its lower half.
+        fn numbered_drawings(&self) -> Vec<Vec<u8>> {
+            self.drawings(
+                "-f lavfi -i color=black:s=320x64:r=1:d=40
+                 -vf format=rgba,geq=r=255:g=255:b=255:a='255*gte(Y,32)*eq(floor(X/8),N)'",
+            )
+        }
+
+        fn drawings(&self, source: &str) -> Vec<Vec<u8>> {
+            let stream = self.run(&format!("{source} -f image2pipe -c:v png -"));
+            let starts: Vec<usize> = (0..stream.len())
+                .filter(|at| stream[*at..].starts_with(&PNG_SIGNATURE))
+                .chain([stream.len()])
+                .collect();
+            starts
+                .windows(2)
+                .map(|range| stream[range[0]..range[1]].to_vec())
+                .collect()
+        }
+
+        fn request(&self, clip: &Path, fps: f64, sec: f64) -> BurnInExportRequest {
+            BurnInExportRequest {
+                input_path: clip.to_string_lossy().to_string(),
+                output_path: self.file("export.mp4").to_string_lossy().to_string(),
+                fps,
+                duration_sec: sec,
+                quality: BurnInQualityPreset::Balanced,
+                export_id: EXPORT_ID.to_string(),
+                holds: Vec::new(),
+            }
+        }
+
+        fn session(
+            &self,
+            request: &BurnInExportRequest,
+            candidates: Vec<EncoderCandidate>,
+        ) -> BurnInSession {
+            let job = BurnInJob::plan(request, self.ffmpeg.clone(), candidates).unwrap();
+            BurnInSession::new(job, "telestration".into(), Arc::new(|_| {}))
+        }
+
+        /// A short export with the finished file of an earlier one in its place.
+        fn session_over_an_old_export(&self, candidates: Vec<EncoderCandidate>) -> BurnInSession {
+            let clip = self.numbered_clip("clip.mp4", "25", 2.0, 2.0);
+            std::fs::write(self.file("export.mp4"), "an earlier export").unwrap();
+            self.session(&self.request(&clip, 25.0, 2.0), candidates)
+        }
+
+        fn assert_only_the_old_export_is_left(&self) {
+            let mut names: Vec<String> = std::fs::read_dir(self.folder.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["clip.mp4", "export.mp4"]);
+            assert_eq!(
+                std::fs::read(self.file("export.mp4")).unwrap(),
+                b"an earlier export"
+            );
+        }
+
+        /// The columns lit in the upper and in the lower half of every exported picture.
+        fn lit_columns(&self) -> Vec<(usize, usize)> {
+            let lit = |row: &[u8]| {
+                let columns: Vec<usize> = (0..40).filter(|n| row[n * 8 + 4] > 128).collect();
+                assert_eq!(columns.len(), 1, "lit columns: {columns:?}");
+                columns[0]
+            };
+            self.run("-i export.mp4 -f rawvideo -pix_fmt gray -")
+                .chunks_exact(320 * 64)
+                .map(|picture| (lit(&picture[320 * 16..]), lit(&picture[320 * 48..])))
+                .collect()
+        }
+
+        /// How loud the export is between two moments, from 0 to 1.
+        fn loudness(&self, from_sec: f64, to_sec: f64) -> f64 {
+            let sound = self.run("-i export.mp4 -vn -ac 1 -ar 8000 -f s16le -");
+            let samples =
+                &sound[(from_sec * 16_000.0) as usize & !1..(to_sec * 16_000.0) as usize & !1];
+            let sum: f64 = samples
+                .chunks_exact(2)
+                .map(|sample| {
+                    (f64::from(i16::from_le_bytes([sample[0], sample[1]])) / 32_768.0).powi(2)
+                })
+                .sum();
+            (sum / (samples.len() / 2) as f64).sqrt()
+        }
+    }
+
+    impl BurnInSession {
+        fn push_all<'a>(&self, drawings: impl IntoIterator<Item = &'a Vec<u8>>) -> AppResult<u32> {
+            let mut count = 0;
+            for drawing in drawings {
+                count = self.push(count, std::slice::from_ref(drawing))?;
+            }
+            Ok(count)
+        }
+
+        /// Pushes, for every picture of the result, the drawing of the source picture in it.
+        fn export(&self, drawings: &[Vec<u8>], shown: &[usize]) {
+            assert_eq!(self.job.frame_count as usize, shown.len());
+            let pushed = self.push_all(shown.iter().map(|n| &drawings[n % 40]));
+            self.finish(pushed.unwrap()).unwrap();
+        }
+    }
+
+    /// The source picture in every picture of the result, with `freezes` as (picture, repeats).
+    fn with_freezes(pictures: usize, freezes: &[(usize, usize)]) -> Vec<usize> {
+        let mut shown = Vec::new();
+        for picture in 0..pictures {
+            shown.push(picture);
+            for (_, repeats) in freezes.iter().filter(|(frozen, _)| *frozen == picture) {
+                shown.extend(std::iter::repeat_n(picture, *repeats));
+            }
+        }
+        shown
+    }
+
+    #[test]
+    fn every_drawing_lies_on_the_picture_it_was_made_for() {
+        let Some(bench) = Bench::new() else { return };
+        let drawings = bench.numbered_drawings();
+        // Matroska has time stamps in whole milliseconds.
+        for (name, rate, fps) in [
+            ("25.mp4", "25", 25.0),
+            ("ntsc.mp4", "30000/1001", NTSC),
+            ("ntsc.mkv", "30000/1001", NTSC),
+            ("50.mp4", "50", 50.0),
+        ] {
+            let clip = bench.numbered_clip(name, rate, 60.0 / fps, 60.0 / fps);
+            for freezes in [
+                vec![],
+                vec![(0, 20)],
+                vec![(7, 38), (8, 13), (31, 58)],
+                vec![(59, 25)],
+            ] {
+                let mut request = bench.request(&clip, fps, 60.0 / fps);
+                request.holds = freezes
+                    .iter()
+                    .map(|&(picture, repeats)| {
+                        let at_ms = (picture as f64 / fps * 1000.0).round();
+                        hold(at_ms, repeats as f64 / fps * 1000.0)
+                    })
+                    .collect();
+                let shown = with_freezes(60, &freezes);
+                bench
+                    .session(&request, vec![x264()])
+                    .export(&drawings, &shown);
+
+                let expected: Vec<_> = shown.iter().map(|n| (n % 40, n % 40)).collect();
+                assert_eq!(bench.lit_columns(), expected, "{name} {freezes:?}");
+            }
         }
     }
 
     #[test]
+    fn an_export_at_half_the_rate_shows_every_second_picture() {
+        let Some(bench) = Bench::new() else { return };
+        let clip = bench.numbered_clip("clip.mp4", "50", 1.6, 1.6);
+        let mut request = bench.request(&clip, 25.0, 1.6);
+        request.holds = vec![hold(400.0, 1_000.0)];
+        let shown: Vec<usize> = with_freezes(40, &[(10, 25)])
+            .iter()
+            .map(|n| n * 2)
+            .collect();
+        bench
+            .session(&request, vec![x264()])
+            .export(&bench.numbered_drawings(), &shown);
+        let expected: Vec<_> = shown.iter().map(|n| (n % 40, n % 40)).collect();
+        assert_eq!(bench.lit_columns(), expected);
+    }
+
+    #[test]
+    fn the_sound_stops_during_a_freeze_and_goes_on_after_it() {
+        let Some(bench) = Bench::new() else { return };
+        let clip = bench.numbered_clip("clip.mp4", "25", 1.6, 1.6);
+        let mut request = bench.request(&clip, 25.0, 1.6);
+        request.holds = vec![hold(600.0, 1_000.0)];
+        bench
+            .session(&request, vec![x264()])
+            .export(&bench.numbered_drawings(), &with_freezes(40, &[(15, 25)]));
+        assert!(bench.loudness(0.1, 0.55) > 0.05);
+        assert!(bench.loudness(0.7, 1.55) < 0.001);
+        assert!(bench.loudness(1.7, 2.5) > 0.05);
+    }
+
+    #[test]
+    fn the_last_picture_stays_while_the_sound_goes_on() {
+        let Some(bench) = Bench::new() else { return };
+        let clip = bench.numbered_clip("clip.mp4", "25", 1.0, 1.6);
+        let session = bench.session(&bench.request(&clip, 25.0, 1.6), vec![x264()]);
+        let shown: Vec<usize> = (0..40).map(|n| n.min(24)).collect();
+        session.export(&bench.numbered_drawings(), &shown);
+        let expected: Vec<_> = shown.iter().map(|n| (*n, *n)).collect();
+        assert_eq!(bench.lit_columns(), expected);
+        assert!(bench.loudness(1.1, 1.5) > 0.05);
+    }
+
+    #[test]
+    fn drawings_keep_their_colours_on_an_hd_clip_without_a_colour_tag() {
+        let Some(bench) = Bench::new() else { return };
+        const COLOURS: [(&str, [u8; 3]); 4] = [
+            ("0xFF0000", [255, 0, 0]),
+            ("0x22C55E", [34, 197, 94]),
+            ("0x2563EB", [37, 99, 235]),
+            ("0xFACC15", [250, 204, 21]),
+        ];
+        let clip = bench.file("clip.mp4");
+        bench.run(
+            "-f lavfi -i color=0x3A7D34:s=1280x720:r=25:d=0.2 -c:v libx264 -pix_fmt yuv420p clip.mp4",
+        );
+        assert!(is_untagged_hd(&describe(&bench.ffmpeg, &clip).unwrap()));
+
+        // Four squares of 160 pixels on nothing.
+        let squares: String = COLOURS
+            .iter()
+            .enumerate()
+            .map(|(n, (hex, _))| {
+                format!(
+                    ",drawbox=x={}:y=0:w=160:h=160:c={hex}:t=fill:replace=1",
+                    n * 160
+                )
+            })
+            .collect();
+        let drawing = bench.drawings(&format!(
+            "-f lavfi -i color=black@0:s=1280x720:r=1:d=1 -vf format=rgba{squares}"
+        ));
+        let session = bench.session(
+            &bench.request(&clip, 25.0, 0.2),
+            vec![candidate(EncoderKind::X264, "-c:v libx264 -qp 0")],
+        );
+        let count = session.push_all(drawing.iter().cycle().take(5)).unwrap();
+        session.finish(count).unwrap();
+
+        assert!(describe(&bench.ffmpeg, &bench.file("export.mp4"))
+            .unwrap()
+            .contains("bt709"));
+        let picture = bench.run(
+            "-i export.mp4 -frames:v 1 -vf scale=in_color_matrix=bt709 -f rawvideo -pix_fmt rgb24 -",
+        );
+        for (n, (hex, colour)) in COLOURS.iter().enumerate() {
+            let at = (80 * 1280 + n * 160 + 80) * 3;
+            for (shown, drawn) in picture[at..at + 3].iter().zip(colour) {
+                assert!(
+                    shown.abs_diff(*drawn) <= 2,
+                    "{hex}: {:?}",
+                    &picture[at..at + 3]
+                );
+            }
+        }
+    }
+
+    /// Runs with every encoder the app would try on this computer, so on a computer with an
+    /// NVIDIA or Intel graphics card it also shows whether that one can be used.
+    #[test]
+    fn every_encoder_of_this_computer_gives_the_same_picture() {
+        let Some(bench) = Bench::new() else { return };
+        bench.run(
+            "-f lavfi -i testsrc2=s=640x360:r=25:d=1 -vf noise=alls=12:allf=t
+             -c:v libx264 -crf 12 -pix_fmt yuv420p clip.mp4",
+        );
+        // Solid, half-transparent, with a soft edge, and as thin as the strokes of a letter.
+        let drawing = bench.drawings(
+            "-f lavfi -i color=black:s=640x360:r=1:d=1 -vf format=rgba,\
+             geq=r='if(lt(X,320),250,37)':g='if(lt(Y,180),204,99)':b='if(lt(X,320),21,235)':\
+             a='if(lt(Y,90),255,if(lt(Y,180),128,if(lt(Y,270),clip(255-abs(X-320),0,255),\
+             255*lt(mod(X+Y,24),2))))'",
+        );
+        let export = |candidate: EncoderCandidate| {
+            let request = bench.request(&bench.file("clip.mp4"), 25.0, 1.0);
+            let session = bench.session(&request, vec![candidate]);
+            let count = session.push_all(drawing.iter().cycle().take(25))?;
+            session.finish(count)
+        };
+        export(candidate(
+            EncoderKind::X264,
+            "-c:v libx264 -preset ultrafast -qp 0",
+        ))
+        .unwrap();
+        std::fs::rename(bench.file("export.mp4"), bench.file("lossless.mp4")).unwrap();
+
+        for quality in [
+            BurnInQualityPreset::Fast,
+            BurnInQualityPreset::Balanced,
+            BurnInQualityPreset::HighQuality,
+        ] {
+            for candidate in offline_encoder_candidates(quality.encoder_job()).unwrap() {
+                let name = candidate.name();
+                if let Err(error) = export(candidate) {
+                    println!("{name} cannot be used on this computer: {error}");
+                    assert_ne!(name, "libx264");
+                    continue;
+                }
+                let report =
+                    bench.run("-i export.mp4 -i lossless.mp4 -lavfi ssim=stats_file=- -f null -");
+                let pictures: Vec<f64> = String::from_utf8(report)
+                    .unwrap()
+                    .lines()
+                    .map(|line| {
+                        let all = line.split("All:").nth(1).unwrap();
+                        all.split(' ').next().unwrap().parse().unwrap()
+                    })
+                    .collect();
+                let worst = pictures.iter().copied().fold(1.0, f64::min);
+                println!("{quality:?} with {name}: {worst}");
+                assert_eq!(pictures.len(), 25, "{quality:?} with {name}");
+                assert!(worst > 0.9, "{quality:?} with {name}: {worst}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_encoder_that_does_not_work_hands_over_to_the_next() {
+        let Some(bench) = Bench::new() else { return };
+        let session = bench.session_over_an_old_export(vec![unusable(EncoderKind::Nvenc), x264()]);
+        let drawings = bench.numbered_drawings();
+        session.push(0, &drawings[..1]).unwrap();
+        assert_eq!(lock(&session.encoder).as_ref().unwrap().name, "libx264");
+
+        for n in 1..50 {
+            session.push(n, &drawings[n as usize % 40..][..1]).unwrap();
+        }
+        session.finish(50).unwrap();
+        assert_eq!(bench.lit_columns().len(), 50);
+    }
+
+    #[test]
+    fn without_a_working_encoder_the_old_export_stays_and_every_reason_is_named() {
+        let Some(bench) = Bench::new() else { return };
+        let session = bench.session_over_an_old_export(vec![
+            unusable(EncoderKind::Nvenc),
+            unusable(EncoderKind::X264),
+        ]);
+        let error = session
+            .push_all(&bench.numbered_drawings())
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("h264_nvenc: ") && error.contains("libx264: "),
+            "{error}"
+        );
+        assert_eq!(error.matches("Unknown encoder").count(), 2, "{error}");
+        session.end();
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    #[test]
+    fn when_ffmpeg_stops_midway_its_reason_is_reported_and_no_other_encoder_is_tried() {
+        let Some(bench) = Bench::new() else { return };
+        let mut session = bench.session_over_an_old_export(vec![x264(), x264()]);
+        // Works for one picture, but not for the file.
+        session.job.partial = bench.file("missing").join("export.mp4");
+        let drawings = bench.numbered_drawings();
+        let error = session
+            .push_all(drawings.iter().cycle().take(50))
+            .and_then(|count| session.finish(count))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Error opening output"), "{error}");
+        session.end();
+        assert!(session.push(0, &drawings[..1]).is_err());
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    #[test]
+    fn an_ffmpeg_that_was_killed_fails_the_export() {
+        let Some(bench) = Bench::new() else { return };
+        let session = bench.session_over_an_old_export(vec![x264()]);
+        let drawings = bench.numbered_drawings();
+        session.push_all(&drawings[..10]).unwrap();
+        lock(&session.encoder)
+            .as_mut()
+            .unwrap()
+            .child
+            .kill()
+            .unwrap();
+        let error = (10..50)
+            .try_for_each(|n| {
+                session
+                    .push(n, &drawings[n as usize % 40..][..1])
+                    .map(|_| ())
+            })
+            .and_then(|()| session.finish(50))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("FFmpeg failed"), "{error}");
+        session.end();
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    #[test]
+    fn an_export_that_is_cancelled_leaves_nothing_behind() {
+        let Some(bench) = Bench::new() else { return };
+        let session = bench.session_over_an_old_export(vec![x264()]);
+        session.push_all(&bench.numbered_drawings()).unwrap();
+        session.end();
+        let error = session.finish(50).unwrap_err().to_string();
+        assert!(error.contains("no drawings"), "{error}");
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    /// FFmpeg takes no drawings while its disk or its encoder hangs.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_can_be_cancelled_while_ffmpeg_takes_no_drawings() {
+        let Some(bench) = Bench::new() else { return };
+        let session = bench.session_over_an_old_export(vec![x264()]);
+        let drawings = bench.numbered_drawings();
+        session.push(0, &drawings[..1]).unwrap();
+        let pid = lock(&session.encoder).as_ref().unwrap().child.id();
+        // SAFETY: stops the FFmpeg this test has started and still owns.
+        assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGSTOP) }, 0);
+
+        // More than a pipe holds.
+        let large = png(4 * 1024 * 1024);
+        thread::scope(|scope| {
+            let waiting = scope.spawn(|| session.push(1, &[large]));
+            thread::sleep(Duration::from_millis(300));
+            assert!(!waiting.is_finished());
+            let started = Instant::now();
+            session.end();
+            let error = waiting.join().unwrap().unwrap_err().to_string();
+            assert!(error.contains("cancelled"), "{error}");
+            assert!(started.elapsed() < Duration::from_secs(5));
+        });
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    #[test]
+    fn an_export_with_missing_drawings_is_not_finished() {
+        let Some(bench) = Bench::new() else { return };
+        let session = bench.session_over_an_old_export(vec![x264()]);
+        session.push_all(&bench.numbered_drawings()).unwrap();
+        for reported in [40, 50] {
+            let error = session.finish(reported).unwrap_err().to_string();
+            assert!(error.contains("expected 50, received 40"), "{error}");
+        }
+        session.end();
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    #[test]
+    fn a_refused_drawing_ends_the_export() {
+        let Some(bench) = Bench::new() else { return };
+        let manager = BurnInExportManager::default();
+        let session = bench.session_over_an_old_export(vec![x264()]);
+        manager.add(EXPORT_ID, session).unwrap();
+        let session = manager.get(EXPORT_ID).unwrap();
+        session.push_all(&bench.numbered_drawings()).unwrap();
+
+        let out_of_order = manager.push(EXPORT_ID, 7, &[PNG_SIGNATURE_BASE64.into()]);
+        assert!(out_of_order
+            .unwrap_err()
+            .to_string()
+            .contains("expected 40"));
+        assert!(manager.get(EXPORT_ID).is_err());
+        bench.assert_only_the_old_export_is_left();
+    }
+
+    #[test]
+    fn a_window_takes_only_its_own_exports_with_it() {
+        let Some(bench) = Bench::new() else { return };
+        let clip = bench.numbered_clip("clip.mp4", "25", 0.2, 0.2);
+        let manager = BurnInExportManager::default();
+        for (export_id, window) in [("a", "telestration"), ("b", "main")] {
+            let mut session = bench.session(&bench.request(&clip, 25.0, 0.2), vec![x264()]);
+            session.owner_window_label = window.into();
+            manager.add(export_id, session).unwrap();
+        }
+        let again = bench.session(&bench.request(&clip, 25.0, 0.2), vec![x264()]);
+        assert!(manager.add("a", again).is_err());
+
+        manager.abort_for_window("telestration");
+        assert!(manager.get("a").is_err());
+        assert!(manager.get("b").is_ok());
+        manager.force_stop();
+        assert!(manager.get("b").is_err());
+    }
+
+    #[test]
+    fn a_request_that_cannot_be_exported_is_refused() {
+        let Some(bench) = Bench::new() else { return };
+        let clip = bench.numbered_clip("clip.mp4", "25", 0.2, 0.2);
+        let refused = |change: fn(&mut BurnInExportRequest)| {
+            let mut request = bench.request(&clip, 25.0, 0.2);
+            change(&mut request);
+            BurnInJob::plan(&request, bench.ffmpeg.clone(), vec![x264()]).is_err()
+        };
+        assert!(!refused(|_| {}));
+        assert!(!refused(|request| request.duration_sec = 90.0 * 60.0));
+
+        assert!(refused(|request| request.fps = 0.0));
+        assert!(refused(|request| request.fps = f64::NAN));
+        assert!(refused(|request| request.duration_sec = -1.0));
+        assert!(refused(
+            |request| request.duration_sec = MAX_EXPORT_DURATION_SEC + 1.0
+        ));
+        assert!(refused(|request| {
+            request.holds = vec![hold(0.0, MAX_EXPORT_DURATION_SEC * 1000.0)]
+        }));
+        assert!(refused(|request| request.export_id = "../export".into()));
+        assert!(refused(
+            |request| request.input_path = "/no/such/clip.mp4".into()
+        ));
+    }
+
+    #[test]
+    fn freezes_outside_the_clip_do_not_count() {
+        let holds = [
+            hold(-1.0, 1_000.0),
+            hold(2_001.0, 1_000.0),
+            hold(1_000.0, 0.0),
+            hold(f64::NAN, 1_000.0),
+            hold(2_000.0, 1_500.0),
+        ];
+        assert_eq!(freezes(&holds, 2.0, 25.0), [(2.0, 38.0)]);
+    }
+
+    #[test]
+    fn a_whole_number_of_pictures_is_not_rounded_up() {
+        assert_eq!(frames_in(18.2, 25.0), 455.0);
+        assert_eq!(frames_in(18.2 + 1e-6, 25.0), 455.0);
+        assert_eq!(frames_in(18.21, 25.0), 456.0);
+        assert_eq!(frames_in(300.0 * 1001.0 / 30_000.0, NTSC), 300.0);
+    }
+
+    #[test]
+    fn only_hd_clips_without_a_colour_tag_are_taken_for_bt709() {
+        let stream = |format: &str, size: &str| {
+            format!("  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), {format}, {size} [SAR 1:1 DAR 16:9], 4200 kb/s, 25 fps, 25 tbr, 12800 tbn (default)")
+        };
+        for untagged in [
+            "yuv420p(progressive)",
+            "yuv420p",
+            "yuvj420p(pc, progressive)",
+            "yuv422p10le(tv, progressive)",
+            "yuv420p(tv, unknown/bt709/bt709, progressive)",
+        ] {
+            assert!(is_untagged_hd(&stream(untagged, "1920x1080")), "{untagged}");
+            assert!(!is_untagged_hd(&stream(untagged, "640x360")), "{untagged}");
+        }
+        for tagged in [
+            "yuv420p(tv, bt709, progressive)",
+            "yuv420p(tv, bt709/unknown/unknown, progressive)",
+            "yuv420p10le(tv, bt2020nc/bt2020/arib-std-b67, progressive)",
+            "gbrp(pc, gbr/unknown/unknown, progressive)",
+        ] {
+            assert!(!is_untagged_hd(&stream(tagged, "1920x1080")), "{tagged}");
+        }
+        assert!(!is_untagged_hd(
+            "Stream #0:0: Audio: aac (LC), 48000 Hz, stereo"
+        ));
+    }
+
+    #[test]
     fn overlay_batch_accepts_only_the_next_bounded_png_frames() {
-        assert_eq!(validate_overlay_batch(4, 10, 4, &[png(16)]).unwrap(), 16);
+        assert!(validate_overlay_batch(4, 10, 4, &[png(16)]).is_ok());
         assert!(validate_overlay_batch(4, 10, 3, &[png(16)]).is_err());
         assert!(validate_overlay_batch(4, 10, 4, &[]).is_err());
-        assert!(validate_overlay_batch(9, 10, 9, &[png(16), png(16)]).is_err());
+        assert!(validate_overlay_batch(10, 10, 10, &[png(16)]).is_err());
         assert!(validate_overlay_batch(0, 10, 0, &[vec![0; 16]]).is_err());
-        assert!(validate_overlay_batch(
-            0,
-            10,
-            0,
-            &(0..=MAX_BATCH_FRAMES).map(|_| png(8)).collect::<Vec<_>>()
-        )
-        .is_err());
+        assert!(validate_overlay_batch(0, 10, 0, &[png(8), png(8)]).is_err());
     }
 
     #[test]
     fn base64_overlay_transport_decodes_png_without_json_byte_arrays() {
         assert_eq!(
-            decode_base64_frame("iVBORw0KGgo=").unwrap(),
-            [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]
+            decode_base64_frame(PNG_SIGNATURE_BASE64).unwrap(),
+            PNG_SIGNATURE
         );
         assert!(decode_base64_frame("not base64").is_err());
         assert!(decode_base64_frame("AAAA=AAA").is_err());
-    }
-
-    #[test]
-    fn overlay_args_use_a_piped_ordered_png_input() {
-        let args = build_overlay_args(
-            Path::new("/tmp/base.mp4"),
-            Path::new("/tmp/partial.mp4"),
-            25.0,
-            &x264_candidate("medium", "20"),
-        );
-        let pipe_index = args.iter().position(|arg| arg == "pipe:0").unwrap();
-        let image2pipe_index = args.iter().position(|arg| arg == "image2pipe").unwrap();
-        assert!(image2pipe_index < pipe_index);
-        assert!(args.windows(2).any(|pair| pair == ["-framerate", "25.000"]));
-        assert!(args.windows(2).any(|pair| pair
-            == [
-                "-filter_complex",
-                "[0:v][1:v]overlay=shortest=1:format=auto"
-            ]));
-        assert!(!args.iter().any(|arg| arg.contains("frame_%")));
-    }
-
-    #[test]
-    fn manager_rejects_duplicate_ids_and_cancels_preparing_slots() {
-        let manager = BurnInExportManager::default();
-        let slot = manager.reserve("job", "telestration").unwrap();
-        assert!(manager.reserve("job", "telestration").is_err());
-
-        manager.force_stop();
-
-        assert!(slot.cancelled.load(Ordering::Acquire));
-        assert!(manager.get("job").is_err());
-    }
-
-    #[test]
-    fn manager_cancels_only_sessions_owned_by_destroyed_window() {
-        let manager = BurnInExportManager::default();
-        let telestration = manager.reserve("telestration-job", "telestration").unwrap();
-        let main = manager.reserve("main-job", "main").unwrap();
-
-        manager.abort_for_window("telestration");
-
-        assert!(telestration.cancelled.load(Ordering::Acquire));
-        assert!(manager.get("telestration-job").is_err());
-        assert!(!main.cancelled.load(Ordering::Acquire));
-        assert!(manager.get("main-job").is_ok());
-    }
-
-    #[test]
-    fn publish_replaces_existing_output_only_after_partial_is_ready() {
-        let directory = tempfile::tempdir().unwrap();
-        let output = directory.path().join("result.mp4");
-        let partial = directory.path().join(".result.partial.mp4");
-        std::fs::write(&output, b"old").unwrap();
-        std::fs::write(&partial, b"new").unwrap();
-
-        crate::utils::fs::replace(&partial, &output).unwrap();
-
-        assert_eq!(std::fs::read(output).unwrap(), b"new");
-        assert!(!partial.exists());
-    }
-
-    #[test]
-    fn ffmpeg_image2pipe_smoke_preserves_frame_count_and_duration() {
-        let Ok(ffmpeg) = get_ffmpeg_path() else {
-            return;
-        };
-        if !Command::new(&ffmpeg)
-            .arg("-version")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-        {
-            return;
-        }
-
-        let directory = tempfile::tempdir().unwrap();
-        let base = directory.path().join("base.mp4");
-        let overlay = directory.path().join("overlay.png");
-        let output = directory.path().join("output.mp4");
-        let base_status = Command::new(&ffmpeg)
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=blue:s=64x64:d=1:r=10",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-            ])
-            .arg(&base)
-            .status()
-            .unwrap();
-        assert!(base_status.success());
-        let overlay_status = Command::new(&ffmpeg)
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=red@0.25:s=64x64,format=rgba",
-                "-frames:v",
-                "1",
-            ])
-            .arg(&overlay)
-            .status()
-            .unwrap();
-        assert!(overlay_status.success());
-
-        let args = build_overlay_args(&base, &output, 10.0, &x264_candidate("veryfast", "23"));
-        let mut child = Command::new(&ffmpeg)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let png = std::fs::read(overlay).unwrap();
-        {
-            let stdin = child.stdin.as_mut().unwrap();
-            for _ in 0..10 {
-                stdin.write_all(&png).unwrap();
-            }
-        }
-        child.stdin.take();
-        let encoded = child.wait_with_output().unwrap();
-        assert!(
-            encoded.status.success(),
-            "{}",
-            String::from_utf8_lossy(&encoded.stderr)
-        );
-        assert!((probe_duration_sec(&ffmpeg, &output).unwrap() - 1.0).abs() <= 0.1);
-
-        let decoded = Command::new(&ffmpeg)
-            .arg("-i")
-            .arg(&output)
-            .args(["-map", "0:v:0", "-f", "null", "-"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&decoded.stderr);
-        let frame_count = stderr
-            .lines()
-            .rev()
-            .find_map(|line| {
-                let frame = line.split("frame=").nth(1)?;
-                frame.split_whitespace().next()?.parse::<u32>().ok()
-            })
-            .unwrap();
-        assert_eq!(frame_count, 10);
-    }
-
-    #[test]
-    fn first_real_frame_probe_rejects_a_bad_candidate_and_accepts_x264() {
-        let Ok(ffmpeg) = get_ffmpeg_path() else {
-            return;
-        };
-        let directory = tempfile::tempdir().unwrap();
-        let base = directory.path().join("base.mp4");
-        let overlay = directory.path().join("overlay.png");
-        assert!(Command::new(&ffmpeg)
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=blue:s=64x64:d=1:r=10",
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-            ])
-            .arg(&base)
-            .status()
-            .unwrap()
-            .success());
-        assert!(Command::new(&ffmpeg)
-            .args([
-                "-y",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=red@0.25:s=64x64,format=rgba",
-                "-frames:v",
-                "1",
-            ])
-            .arg(&overlay)
-            .status()
-            .unwrap()
-            .success());
-        let png = std::fs::read(&overlay).unwrap();
-        let cancelled = AtomicBool::new(false);
-        let invalid = EncoderCandidate {
-            kind: crate::commands::ffmpeg_encoder::EncoderKind::X264,
-            args: ["-c:v", "databallpro_missing_encoder"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
-        };
-        assert!(probe_burn_in_encoder(&ffmpeg, &base, 10.0, &png, &invalid, &cancelled).is_err());
-        probe_burn_in_encoder(
-            &ffmpeg,
-            &base,
-            10.0,
-            &png,
-            &x264_candidate("veryfast", "23"),
-            &cancelled,
-        )
-        .unwrap();
-    }
-    #[test]
-    fn freeze_seek_lands_on_the_frame_the_preview_froze_on() {
-        // 29.97 fps: frame 2 sits at 66.733 ms and `frame_index` stores it as
-        // 67 ms (rounded UP). Seeking to 0.067 would pick frame 3, because
-        // input `-ss` takes the first frame with PTS >= the timestamp.
-        let fps: f64 = 30000.0 / 1001.0;
-        let frame2 = 2.0 / fps; // 0.066733…
-        let stored = (frame2 * 1000.0).round() / 1000.0; // 0.067
-        assert!(
-            stored > frame2,
-            "this rate must round up for the test to bite"
-        );
-
-        let seek = freeze_seek_sec(stored, fps);
-        assert!(
-            seek > 1.0 / fps && seek < frame2,
-            "seek {seek} must fall inside frame 2's interval ({}, {frame2})",
-            1.0 / fps
-        );
-
-        // A rate that rounds DOWN must still resolve to the same frame.
-        let frame7 = 7.0 / fps;
-        let stored_down = (frame7 * 1000.0).round() / 1000.0;
-        let seek_down = freeze_seek_sec(stored_down, fps);
-        assert!(seek_down > 6.0 / fps && seek_down < frame7);
-    }
-
-    #[test]
-    fn a_freeze_on_a_60fps_clip_is_the_frame_asked_for_at_every_export_rate() {
-        let Ok(ffmpeg) = get_ffmpeg_path() else {
-            return;
-        };
-        let directory = tempfile::tempdir().unwrap();
-        let clip = directory.path().join("clip60.mp4");
-        let made = Command::new(&ffmpeg)
-            .args(["-v", "error", "-y", "-f", "lavfi", "-i"])
-            .arg("testsrc2=size=160x90:rate=60:duration=1")
-            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
-            .arg(&clip)
-            .status();
-        if !made.is_ok_and(|status| status.success()) {
-            return;
-        }
-        let frame = |args: &[&str], name: &str| {
-            let png = directory.path().join(name);
-            let mut command = Command::new(&ffmpeg);
-            command.args(["-v", "error", "-y"]);
-            if let [seek] = args {
-                command.args(["-ss", seek]).arg("-i").arg(&clip);
-            } else {
-                command.arg("-i").arg(&clip).args(args);
-            }
-            assert!(command
-                .args(["-frames:v", "1"])
-                .arg(&png)
-                .status()
-                .unwrap()
-                .success());
-            std::fs::read(png).unwrap()
-        };
-        // Frame 31 sits at 516.667 ms; the frame index stores it as 517 ms.
-        let wanted = frame(&["-vf", "select=eq(n\\,31)"], "wanted.png");
-        let clip_str = clip.to_string_lossy();
-        for export_fps in [15.0, 25.0, 30.0] {
-            let rate = freeze_seek_rate(&ffmpeg, &clip_str, export_fps);
-            let seek = format!("{:.4}", freeze_seek_sec(0.517, rate));
-            assert!(
-                frame(&[&seek], "got.png") == wanted,
-                "export at {export_fps} fps froze another frame (seek {seek})"
-            );
-        }
-    }
-
-    #[test]
-    fn freeze_seek_never_goes_negative_or_divides_by_zero() {
-        assert_eq!(freeze_seek_sec(0.0, 25.0), 0.0);
-        assert_eq!(freeze_seek_sec(0.01, 25.0), 0.0);
-        assert_eq!(freeze_seek_sec(1.5, 0.0), 1.5);
-        assert_eq!(freeze_seek_sec(1.5, f64::NAN), 1.5);
     }
 }

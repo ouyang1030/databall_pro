@@ -1,22 +1,32 @@
 export type BurnInQualityPreset = 'fast' | 'balanced' | 'highQuality'
 
-export interface BurnInQualitySettings {
-  fps: number
+/**
+ * Pictures per second of the result: as many as the clip has, so that every drawing lies on
+ * its own picture. Of a faster clip than the preset allows, every second one is left out.
+ */
+export function burnInFps(
+  quality: BurnInQualityPreset,
+  clipFps: number | undefined
+): number {
+  let fps = clipFps && clipFps > 0 ? clipFps : 25
+  // FFmpeg reports 30000/1001 as 29.97.
+  const ntsc = Math.round(fps * 1.001) / 1.001
+  if (!Number.isInteger(fps) && Math.abs(fps - ntsc) < 0.005) fps = ntsc
+  const highest = quality === 'fast' ? 30 : 60
+  while (fps > highest + 0.5) fps /= 2
+  return fps
 }
 
-export const BURN_IN_QUALITY_SETTINGS: Record<
-  BurnInQualityPreset,
-  BurnInQualitySettings
-> = {
-  fast: { fps: 15 },
-  balanced: { fps: 25 },
-  highQuality: { fps: 30 },
+/** A freeze as long as a whole number of pictures. */
+export function wholeFramesMs(durationMs: number, fps: number): number {
+  return (Math.round((durationMs / 1000) * fps) / fps) * 1000
 }
 
+/** Less than a thousandth of a picture is a rounding error, as in `burn_in.rs`. */
 export function getBurnInFrameCount(durationSec: number, fps: number): number {
   if (!Number.isFinite(durationSec) || durationSec <= 0) return 0
   if (!Number.isFinite(fps) || fps <= 0) return 0
-  return Math.max(1, Math.ceil(durationSec * fps))
+  return Math.max(1, Math.ceil(durationSec * fps - 0.001))
 }
 
 /** Suggested user-facing MP4 name for a completed Databallpro VFX export. */

@@ -127,8 +127,9 @@ import {
   type DragHandle,
 } from '@/features/vfx/lib/dragHandles'
 import {
-  BURN_IN_QUALITY_SETTINGS,
+  burnInFps,
   burnInDefaultOutputName,
+  wholeFramesMs,
   type BurnInQualityPreset,
 } from '@/features/vfx/lib/burnInExport'
 import { runBurnInExport } from '@/features/telestration/export/burnInExportController'
@@ -3232,13 +3233,12 @@ export function TelestrationPanel() {
     const abortController = new AbortController()
     exportAbortRef.current = abortController
     const quality = burnInQuality
-    const { fps } = BURN_IN_QUALITY_SETTINGS[quality]
+    const fps = burnInFps(quality, frameIndexRef.current?.fps)
 
     // Freeze-frame holds stretch the export onto the presentation timeline:
     // the overlay sequence covers presentation duration and maps each frame
     // back to its source time (frozen inside holds), while the Rust side
-    // rebuilds the video track from the same hold list. No holds → both
-    // collapse to the legacy 1:1 pipeline.
+    // freezes the clip from the same hold list.
     const exportEffects = exportModel.effects
     const exportShowBoxes = drawStateRef.current.showBoxes
     const exportShowFieldLines = drawStateRef.current.showFieldLines
@@ -3256,12 +3256,15 @@ export function TelestrationPanel() {
         : video.duration
     // Bound the hold set by the clip length ONCE, here: a stale row left behind
     // by a re-trim must not stretch the export or shift the mapping, and every
-    // consumer downstream (the timeline, presToSource, the Rust segment plan,
-    // the entrance schedules) has to see the same set.
+    // consumer downstream (the timeline, presToSource, the Rust side, the
+    // entrance schedules) has to see the same set.
     const clipHolds = normalizeHolds(
       exportModel.holds,
       sourceDurationSec * 1000
-    )
+    ).map(hold => ({
+      ...hold,
+      holdDurationMs: wholeFramesMs(hold.holdDurationMs, fps),
+    }))
     const presentationSec =
       presentationDurationMs(sourceDurationSec * 1000, clipHolds) / 1000
     let exportCalibrationSeries: readonly CalibrationTrackSample[] =
@@ -3362,6 +3365,7 @@ export function TelestrationPanel() {
       setBurnInProgress(100)
       toast.success(t('telestration.export.completed'))
     } catch (err) {
+      if (abortController.signal.aborted) return
       logger.error('[telestration] burn-in export failed', { error: err })
       toast.error(t('telestration.export.failed'), {
         description: err instanceof Error ? err.message : String(err),

@@ -65,7 +65,8 @@ zeichnest.
 ## Export
 
 Wähle **Schnell**, **Ausgewogen** oder **Hoch** und klicke daneben auf **Burn-in
-exportieren**. Das Video sieht aus wie die Vorschau, in der Auflösung des Clips.
+exportieren**. Das Video sieht aus wie die Vorschau, in der Auflösung und Bildrate des Clips.
+**Schnell** halbiert eine Bildrate von 50 oder 60.
 
 Es zeigt auch die Linien des Spielfelds, solange **Spielfeld-Überlagerung anzeigen**
 eingeschaltet ist, und Rahmen um die Spieler, solange der Reiter **KI-Tracking** der

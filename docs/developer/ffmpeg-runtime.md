@@ -105,7 +105,7 @@ What happens when an encoder fails depends on the job:
   result is published only when it is complete.
 - **Drawings in the video.** The pictures are sent one by one and not kept, so the first one
   is used to try the encoders. After that the choice is fixed, and a failure ends the
-  export. Freeze frames are always encoded with libx264.
+  export.
 - **Capture from a camera** accepts an encoder once the first one-second segment is ready.
   Before the next try, FFmpeg is ended, the camera released and the unfinished files
   deleted. A running capture never changes its encoder.

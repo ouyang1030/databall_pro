@@ -31,7 +31,7 @@ again from the video into `proxies/`. A Rust command reads and writes all of it,
 ├── preferences.json
 ├── .persisted-scope, .persisted-scope-asset    files the user has opened
 ├── .window-state.json
-├── burn-in/, pitch-animation/       pictures of a running export
+├── pitch-animation/                 pictures of a running export
 └── live-ffmpeg.pids                 running captures, see ffmpeg-runtime.md
 ```
 

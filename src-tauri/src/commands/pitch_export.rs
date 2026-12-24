@@ -6,6 +6,7 @@
 
 use crate::commands::ffmpeg_encoder::{
     attempt_output_path, offline_encoder_candidates, EncoderCandidate, OfflineEncodeJob,
+    MARK_AS_BT709,
 };
 use crate::commands::video::get_ffmpeg_path;
 use crate::error::{AppError, AppResult};
@@ -105,6 +106,8 @@ fn build_pitch_animation_args(
         "-frames:v".into(),
         frame_count.to_string(),
         "-an".into(),
+        "-vf".into(),
+        format!("scale=out_color_matrix=bt709:out_range=tv,{MARK_AS_BT709}"),
     ];
     args.extend(candidate.args.iter().cloned());
     args.extend([
@@ -144,12 +147,13 @@ fn encode_pitch_animation_with_candidates(
             }
             Ok(output) => {
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                let last = stderr.lines().last().unwrap_or("Unknown FFmpeg error");
+                // FFmpeg names the cause first, then what came of it.
+                let cause = stderr.lines().next().unwrap_or("Unknown FFmpeg error");
                 log::warn!(
                     "Pitch animation encoder {} failed; trying next candidate: {stderr}",
                     candidate.name()
                 );
-                failures.push(format!("{}: {last}", candidate.name()));
+                failures.push(format!("{}: {cause}", candidate.name()));
             }
             Err(error) => failures.push(format!("{}: {error}", candidate.name())),
         }
@@ -360,6 +364,66 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair == ["-c:v", "libx264"]));
         assert!(args.windows(2).any(|pair| pair == ["-pix_fmt", "yuv420p"]));
         assert_eq!(args.last().map(String::as_str), Some("/tmp/pitch.mp4"));
+    }
+
+    #[test]
+    fn every_encoder_of_this_computer_keeps_the_pictures_and_their_colours() {
+        let Ok(ffmpeg) = get_ffmpeg_path() else {
+            return;
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let run = |args: &str| {
+            let output = crate::utils::process::tied_command(&ffmpeg)
+                .args(["-v", "error", "-y"])
+                .args(args.split_whitespace())
+                .current_dir(directory.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args}: {output:?}");
+            output.stdout
+        };
+        // Grass, and a marker that moves one column of 128 pixels per picture.
+        run("-f lavfi -i color=0x3A7D34:s=1280x720:r=20:d=0.5
+             -vf format=rgb24,geq=r='if(eq(floor(X/128),N),250,58)':g='if(eq(floor(X/128),N),204,125)':b='if(eq(floor(X/128),N),21,52)'
+             -start_number 0 frame_%05d.png");
+
+        let output = directory.path().join("pitch.mp4");
+        for candidate in offline_encoder_candidates(OfflineEncodeJob::PitchAnimation).unwrap() {
+            let name = candidate.name();
+            let encoded = encode_pitch_animation_with_candidates(
+                &ffmpeg,
+                &directory.path().join("frame_%05d.png"),
+                &output,
+                20.0,
+                10,
+                &[candidate],
+            );
+            if let Err(error) = encoded {
+                println!("{name} cannot be used on this computer: {error}");
+                assert_ne!(name, "libx264");
+                continue;
+            }
+            let video = run(
+                "-i pitch.mp4 -vf fps=20,scale=in_color_matrix=bt709 -f rawvideo -pix_fmt rgb24 -",
+            );
+            let pictures: Vec<_> = video.chunks_exact(1280 * 720 * 3).collect();
+            assert_eq!(pictures.len(), 10, "{name}");
+            for (n, picture) in pictures.iter().enumerate() {
+                for column in 0..10 {
+                    let at = (360 * 1280 + column * 128 + 64) * 3;
+                    let drawn = if column == n {
+                        [250, 204, 21]
+                    } else {
+                        [58, 125, 52]
+                    };
+                    let shown = &picture[at..at + 3];
+                    assert!(
+                        shown.iter().zip(drawn).all(|(a, b)| a.abs_diff(b) <= 4),
+                        "{name}, picture {n}, column {column}: {shown:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

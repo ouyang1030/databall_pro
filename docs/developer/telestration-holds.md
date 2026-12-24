@@ -230,26 +230,25 @@ auto-resume do not retrigger it.
 
 ## Export
 
-Burn-in is a stateful, typed four-command session:
-`begin_burn_in_export` → one or more awaited
-`push_burn_in_overlay_batch` calls → `finish_burn_in_export`, with
-`cancel_burn_in_export` as the idempotent terminal path. Empty `holds` keeps
-the direct-source base and stream-copied audio. With holds:
+Burn-in is a session of four commands: `begin_burn_in_export`, one awaited
+`push_burn_in_overlay_batch` per picture, `finish_burn_in_export`, and
+`cancel_burn_in_export`, which can come at any time. One FFmpeg reads the clip and the
+drawings (`image2pipe`) and encodes the result once:
 
-1. `build_segment_plan` (pure, unit-tested) alternates source slices and
-   frozen frames on the presentation timeline.
-2. Each segment is encoded uniformly (libx264, CFR at the export fps,
-   aac 48 kHz stereo or `-an`); freezes extract their frame by input-seek
-   (`-ss` before `-i`, frame-accurate) and loop it with `anullsrc` silence.
-3. The concat demuxer stitches segments (`-c copy`), then the shared overlay
-   pass consumes transparent PNGs through FFmpeg `image2pipe`.
-4. Output duration is probed and warned about if off by more than ~1 frame.
+- The page draws one transparent PNG per picture of the result, at the clip's own size and
+  rate (`burnInFps`). Fast halves rates above 30, the other presets rates above 60.
+- `fps` puts the clip on the same grid, so every drawing lies on the picture it was made for.
+- A freeze lasts a whole number of pictures (`wholeFramesMs`). `setpts` moves everything
+  after the frozen picture back by that many, and `fps` repeats the picture in the gap. The
+  sound is silent there and has to be encoded again; without freezes it is copied.
+- `tpad` holds the last picture as long as drawings arrive, for clips whose sound is longer
+  than their picture. The drawings end the export.
+- Players take HD without a colour tag for BT.709. Such a clip is tagged before the drawings
+  go on it, otherwise FFmpeg converts their colours with BT.601.
 
-All hold intermediates intentionally remain `libx264` in the first hardware
-export phase. On the first real overlay frame, native code tries eligible
-VideoToolbox/NVENC/QSV final encoders and then `libx264`. The selected final
-encoder is fixed once the streamed export starts because acknowledged PNG
-frames are not retained for replay.
+The first drawing tries the encoders in the order given in
+[ffmpeg-runtime.md](./ffmpeg-runtime.md#encoders). The first that encodes it is kept to the
+end, because the drawings are not kept and could not be sent again.
 
 The frontend sizes the overlay frame stream with the same math
 (`presentationDurationMs`) and maps each overlay frame presentation → source
@@ -267,19 +266,18 @@ The producer keeps at most one PNG frame and 64 MiB in one awaited batch.
 Rust validates sequence number, PNG signature, per-frame/batch limits and the
 final frame count. The global registry lock is released before child-process
 I/O. While export is active, the header action becomes a progress-labelled
-Cancel control; its abort signal immediately reaches native code, including
-the base-video preparation interval. FFmpeg
-writes a sibling partial MP4, and only a successful, verified finish replaces
-the selected output. Failure, cancellation, window close and app exit close
-stdin, terminate/wait for FFmpeg, and remove partial/intermediate files.
+Cancel control; its abort signal reaches native code at once, even while FFmpeg
+keeps a picture waiting. FFmpeg writes a partial MP4 beside the output, and only
+a complete export replaces it. Failure, cancellation, window close and app exit
+end FFmpeg and remove the partial file. A failure carries the first line FFmpeg
+printed, which names the cause.
 
 The automated five-minute/30 fps, 4K-sized producer stress case renders 9,000
 logical frames as 9,000 acknowledged calls and asserts that no call exceeds
-one frame. Unlike the former path's 9,000 overlay-file writes, the streamed
-path writes no overlay sequence to disk. A real FFmpeg smoke test additionally
-checks that ten piped PNGs produce ten output frames and a one-second duration;
-hardware encode throughput remains a release-QA measurement rather than a
-timing assertion in CI.
+one frame. The tests in `burn_in.rs` export numbered pictures with numbered
+drawings through a real FFmpeg and compare every picture of the result, at
+several rates and with freezes. They also run every encoder the computer has:
+`cargo test --lib burn_in -- --nocapture` lists those that cannot be used.
 
 Effects that read the picture use `BurnInSourceFrameController`, a hidden media
 element loaded from the original clip rather than the interactive proxy. Each

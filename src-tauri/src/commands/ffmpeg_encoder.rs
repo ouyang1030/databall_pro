@@ -11,6 +11,10 @@ use crate::error::AppResult;
 
 use super::ffmpeg_runtime::{get_ffmpeg_runtime, FfmpegRuntime};
 
+/// The filter that marks a picture as BT.709. Players take HD for it even without the mark, but
+/// FFmpeg converts RGB with BT.601 then, and green and red come out visibly different.
+pub const MARK_AS_BT709: &str = "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EncoderKind {
     VideoToolbox,
