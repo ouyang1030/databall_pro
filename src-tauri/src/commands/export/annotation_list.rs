@@ -137,6 +137,11 @@ fn write_annotation_list(
         });
     }
 
+    // The CSV header comes from the first row. Never overwrite an existing
+    // file with an empty export when a caller bypasses the dialog.
+    if annotations.is_empty() {
+        return Err(AppError::Validation("No annotations selected".into()));
+    }
     let qualifier_columns = QualifierColumns::of(annotations);
     write_atomically(output_path, |writer| {
         let mut wtr = csv::Writer::from_writer(writer);
@@ -551,6 +556,20 @@ mod tests {
             .map(|key| text.find(key).unwrap())
             .collect();
         assert!(positions.is_sorted());
+    }
+
+    #[test]
+    fn an_empty_selection_leaves_csv_untouched_and_is_a_valid_json_list() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("list.csv");
+        std::fs::write(&path, "previous").unwrap();
+        let clock = VideoClock::linear(25.0);
+        assert!(matches!(
+            write_annotation_list(&[], &path, &clock, &names()),
+            Err(AppError::Validation(_))
+        ));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "previous");
+        assert!(json_rows(&[], &clock).is_empty());
     }
 
     #[test]
