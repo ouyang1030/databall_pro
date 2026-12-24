@@ -97,7 +97,34 @@ describe('App', () => {
 
   describe('in a window of its own', () => {
     afterEach(() => {
+      vi.restoreAllMocks()
       window.history.replaceState(null, '', '/')
+    })
+
+    it('releases a project listener that finishes registering after unmount', async () => {
+      window.history.replaceState(null, '', '/?window=codewindow')
+      vi.resetModules()
+      const sync = await import('./lib/cross-window-sync')
+      const stopLanguage = vi.fn()
+      const stopChanges = vi.fn()
+      let finish!: (stop: () => void) => void
+      vi.spyOn(sync, 'onLanguageChanged').mockResolvedValue(stopLanguage)
+      const changes = vi.spyOn(sync, 'onProjectChanged').mockImplementation(
+        () =>
+          new Promise(resolve => {
+            finish = resolve
+          })
+      )
+      const clears = vi.spyOn(sync, 'onProjectCleared')
+      const { default: WindowApp } = await import('./App')
+      const view = render(<WindowApp />)
+      await vi.waitFor(() => expect(changes).toHaveBeenCalled())
+      view.unmount()
+      finish(stopChanges)
+      await Promise.resolve()
+      expect(stopLanguage).toHaveBeenCalledOnce()
+      expect(stopChanges).toHaveBeenCalledOnce()
+      expect(clears).not.toHaveBeenCalled()
     })
 
     it.each(['telestration', 'codewindow'])(

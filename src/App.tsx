@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useAsyncListener } from '@/hooks/useAsyncListener'
 import { initializeCommandSystem } from './lib/commands'
 import {
   buildAppMenu,
@@ -64,19 +65,17 @@ logger.info('[App] module loaded', {
 })
 
 function App() {
-  // Initialize command system and cleanup on app startup
+  useAsyncListener(
+    onLanguageChanged,
+    lng => {
+      if (i18n.language !== lng) void i18n.changeLanguage(lng)
+    },
+    { label: 'language changes' }
+  )
+
   useEffect(() => {
     logger.info('🚀 Frontend application starting up')
-
-    // Listen for cross-window language changes
-    let langUnlisten: (() => void) | null = null
-    onLanguageChanged(lng => {
-      if (i18n.language !== lng) {
-        i18n.changeLanguage(lng)
-      }
-    }).then(fn => {
-      langUnlisten = fn
-    })
+    let disposed = false
 
     if (isCodeWindow) {
       logger.info('[App] Code Window branch entered')
@@ -94,6 +93,7 @@ function App() {
           await initializeLanguage(prefs.language)
 
           await removeInheritedMenu()
+          if (disposed) return
 
           const loadProject = async (projectDir: string): Promise<boolean> => {
             // Already loaded → no-op.
@@ -109,6 +109,7 @@ function App() {
             inFlight.add(projectDir)
             try {
               const projectResult = await commands.openProject(projectDir)
+              if (disposed) return false
               if (projectResult.status !== 'ok') {
                 logger.warn('Code Window: openProject IPC failed', {
                   projectDir,
@@ -155,19 +156,23 @@ function App() {
 
           // Register listeners FIRST so the handshake reply (below) cannot
           // race past us before we're ready to receive it.
-          unlisteners.push(
-            await onProjectChanged(({ projectDir }) => {
-              loadProject(projectDir).catch(err =>
-                logger.warn('Code Window failed to follow project change', {
-                  error: err,
-                })
-              )
-            }),
-            await onProjectCleared(async () => {
-              useProjectStore.getState().clearProject()
-              useCodeWindowStore.getState().reset()
-            })
-          )
+          const stopChanges = await onProjectChanged(({ projectDir }) => {
+            if (disposed) return
+            loadProject(projectDir).catch(err =>
+              logger.warn('Code Window failed to follow project change', {
+                error: err,
+              })
+            )
+          })
+          if (disposed) return stopChanges()
+          unlisteners.push(stopChanges)
+          const stopClears = await onProjectCleared(() => {
+            if (disposed) return
+            useProjectStore.getState().clearProject()
+            useCodeWindowStore.getState().reset()
+          })
+          if (disposed) return stopClears()
+          unlisteners.push(stopClears)
 
           // Initial load from URL param (Code Window was opened with a project
           // already active and the parent embedded the dir in the URL).
@@ -197,7 +202,7 @@ function App() {
             )
           }
 
-          if (!loaded) {
+          if (!disposed && !loaded) {
             // Either URL param was empty (Windows path encoding issue) or
             // loadProject failed. Fall back to the cross-window handshake:
             // ask the main window to re-broadcast its current project.
@@ -213,6 +218,7 @@ function App() {
       }
       initCodeWindow()
       return () => {
+        disposed = true
         unlisteners.forEach(fn => fn())
       }
     }
@@ -226,11 +232,10 @@ function App() {
     if (isMatrixWindow) {
       logger.info('[App] Matrix window branch entered')
       void initUtilityWindow('Matrix')
-      return () => {
-        langUnlisten?.()
-      }
+      return
     }
 
+    let stopMenu: (() => void) | undefined
     initializeCommandSystem()
     logger.debug('Command system initialized')
 
@@ -244,10 +249,11 @@ function App() {
         // 1. Setup Language
         await initializeLanguage(prefs.language)
 
+        if (disposed) return
         // 2. Build Menu
         await buildAppMenu()
         logger.debug('Application menu built')
-        setupMenuLanguageListener()
+        if (!disposed) stopMenu = setupMenuLanguageListener()
       } catch (error) {
         logger.warn('Failed to initialize language or menu', { error })
       }
@@ -261,7 +267,8 @@ function App() {
     })
 
     return () => {
-      langUnlisten?.()
+      disposed = true
+      stopMenu?.()
     }
   }, [])
 
