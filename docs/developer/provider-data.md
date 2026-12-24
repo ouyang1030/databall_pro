@@ -478,7 +478,7 @@ DBP_IMPORT_BUNDLE=<folder of the files> DBP_IMPORT_PROJECT=<empty dir> \
 
 `verify_import_f24_tracab.py` and `verify_import_tgv.py` in
 `openspec/changes/add-trajectory-event-sync/reference/`, and
-`verify_import_fifa.py` in `openspec/changes/add-fifa-efi-bundle-import/reference/`,
+`verify_import_fifa.py` in `openspec/changes/archive/2026-12-24-add-fifa-efi-bundle-import/reference/`,
 then re-parse the source files with code that shares nothing with the
 application and compare the database and the three exported files against
 them. The FIFA one prints counts and rounded aggregates only, because that
