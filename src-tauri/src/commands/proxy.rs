@@ -113,10 +113,17 @@ pub(crate) fn proxy_is_fresh(
 
 #[tauri::command]
 #[specta]
-pub async fn get_proxy_status(project_dir: String, video_path: String) -> AppResult<ProxyStatus> {
-    let source = validate_path(&video_path)?;
-    let project = validate_path(&project_dir)?;
-    proxy_status(&get_ffmpeg_path()?, &project, &source)
+pub async fn get_proxy_status(
+    app: tauri::AppHandle,
+    project_dir: String,
+    video_path: String,
+) -> AppResult<ProxyStatus> {
+    super::blocking::run(app, move |_| {
+        let source = validate_path(&video_path)?;
+        let project = validate_path(&project_dir)?;
+        proxy_status(&get_ffmpeg_path()?, &project, &source)
+    })
+    .await
 }
 
 fn proxy_status(ffmpeg: &Path, project: &Path, source: &Path) -> AppResult<ProxyStatus> {
