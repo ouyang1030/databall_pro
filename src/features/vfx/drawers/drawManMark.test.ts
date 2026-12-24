@@ -25,6 +25,8 @@ function drawingContext(): CanvasRenderingContext2D {
     arc: vi.fn(),
     ellipse: vi.fn(),
     fill: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
     createRadialGradient: vi.fn(() => ({
       addColorStop: vi.fn(),
     })),

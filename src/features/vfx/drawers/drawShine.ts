@@ -122,11 +122,18 @@ function drawShineMarker(
   // the line rather than a blob swallowing it. A small floor keeps hairline
   // strokes from losing the marker entirely.
   const r = shineMarkerRadius(width, spec)
+  const blur = r * 2.2
   ctx.save()
+  // Without a clip, Chromium draws every shadow on a layer of the whole canvas:
+  // the beads around one zone took 36 ms a frame.
+  const reach = r + blur
+  ctx.beginPath()
+  ctx.rect(x - reach, y - reach, reach * 2, reach * 2)
+  ctx.clip()
   const inheritedAlpha = ctx.globalAlpha
   const clampedIntensity = Math.max(0, Math.min(1, intensity))
   ctx.globalCompositeOperation = 'lighter'
-  setShadow(ctx, dims, { color: spec.color, blur: r * 2.2 })
+  setShadow(ctx, dims, { color: spec.color, blur })
   ctx.fillStyle = spec.color
   ctx.globalAlpha = inheritedAlpha * 0.95 * clampedIntensity
   ctx.beginPath()

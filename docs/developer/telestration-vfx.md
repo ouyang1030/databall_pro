@@ -122,7 +122,8 @@ preview it was designed in, and a quarter in 4K.
 
 - Shadows are the exception: `shadowBlur` and `shadowOffsetX`/`Y` ignore the context
   transform. Set them with `setShadow(ctx, dims, …)` (`drawers/shadow.ts`),
-  never directly.
+  never directly. Chromium draws each one on a layer of the whole canvas unless a
+  clip bounds it, so clip shapes that come in numbers (`drawShineMarker`).
 - Editor controls (calibration handles, selection outlines, lock dots) are not
   exported and keep their size on screen: the panel paints them in canvas pixels
   through `inCanvasPixels`.

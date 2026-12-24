@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   SHINE_PERIOD_MS,
+  drawShineTrail,
   shineBeadCount,
   shineEndpointFade,
   shineMarkerRadius,
@@ -70,4 +71,50 @@ describe('shine animation', () => {
       expect(gap).toBeLessThan(radius * 2)
     }
   })
+
+  it.each([1, 2, 4])(
+    'bounds every bead without cutting off its glow at %i pixels per unit',
+    dpr => {
+      const dims = { width: 960, height: 540, dpr }
+      const boxes: number[][] = []
+      const beads: { x: number; y: number; reach: number }[] = []
+      const ctx = {
+        shadowBlur: 0,
+        save: vi.fn(),
+        restore: vi.fn(),
+        beginPath: vi.fn(),
+        fill: vi.fn(),
+        rect: (...box: number[]) => boxes.push(box),
+        clip: vi.fn(),
+        arc(x: number, y: number, radius: number) {
+          // A canvas shadow, in backing-store pixels, ends at 1.5 times its blur.
+          beads.push({
+            x,
+            y,
+            reach: radius + (1.5 * this.shadowBlur) / dpr,
+          })
+        },
+      }
+      drawShineTrail(
+        ctx as unknown as CanvasRenderingContext2D,
+        t => [100 + 300 * t, 200],
+        0.5,
+        { shape: 'circle', color: '#fff' },
+        6,
+        dims
+      )
+
+      expect(ctx.clip).toHaveBeenCalledTimes(boxes.length)
+      // Each bead is a glowing circle and a smaller bright one.
+      expect(beads).toHaveLength(boxes.length * 2)
+      beads.forEach(({ x, y, reach }, index) => {
+        const [left = 0, top = 0, width = 0, height = 0] =
+          boxes[Math.floor(index / 2)] ?? []
+        expect(x - reach).toBeGreaterThan(left)
+        expect(y - reach).toBeGreaterThan(top)
+        expect(x + reach).toBeLessThan(left + width)
+        expect(y + reach).toBeLessThan(top + height)
+      })
+    }
+  )
 })
