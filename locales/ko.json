@@ -1077,6 +1077,7 @@
   "about.downloaded": "업데이트를 내려받았습니다. 다시 시작하면 적용됩니다.",
   "about.restartNow": "지금 다시 시작",
   "about.updateFailed": "업데이트 실패",
+  "about.stopUnconfirmed": "녹화가 중지되었는지 확인할 수 없습니다. 녹화 상태를 확인한 후 업데이트를 다시 시도하세요.",
   "about.retry": "다시 시도",
   "about.tagline": "영상 분석과 트래킹 데이터를 통합하는 스포츠 과학 도구",
   "about.version": "버전:",

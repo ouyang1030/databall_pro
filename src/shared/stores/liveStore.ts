@@ -123,17 +123,24 @@ export const useLiveStore = create<LiveState>()(
  * when nothing is running), so calling it unconditionally is cheap and
  * correct.
  */
-export async function stopLiveCaptureIfActive(): Promise<void> {
+export async function confirmLiveCaptureStopped(): Promise<boolean> {
   try {
     const result = await commands.stopLiveCapture()
     if (result.status !== 'ok') {
       logger.warn('Failed to stop live capture gracefully', {
         error: result.error.message,
       })
+      return false
     }
   } catch (e) {
     logger.warn('stopLiveCapture threw', { error: e })
-  } finally {
-    useLiveStore.getState().reset()
+    return false
   }
+  useLiveStore.getState().reset()
+  return true
+}
+
+// Project and player teardown also clear stale local state on failure.
+export async function stopLiveCaptureIfActive(): Promise<void> {
+  if (!(await confirmLiveCaptureStopped())) useLiveStore.getState().reset()
 }

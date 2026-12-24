@@ -19,7 +19,7 @@ import { check, type Update } from '@tauri-apps/plugin-updater'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { getPlatform } from '@/hooks/use-platform'
 import { logger } from '@/lib/logger'
-import { stopLiveCaptureIfActive } from '@/shared/stores/liveStore'
+import { confirmLiveCaptureStopped } from '@/shared/stores/liveStore'
 
 type UpdateState =
   | { status: 'idle' }
@@ -129,7 +129,10 @@ export function AboutDialog() {
       })
       // On Windows, installing ends the app at once. A live recording that is
       // not finished by then cannot be played.
-      if (getPlatform() === 'windows') await stopLiveCaptureIfActive()
+      if (getPlatform() === 'windows' && !(await confirmLiveCaptureStopped())) {
+        setUpdateState({ status: 'error', message: t('about.stopUnconfirmed') })
+        return
+      }
       await update.install()
       setUpdateState({ status: 'ready' })
     } catch (e) {

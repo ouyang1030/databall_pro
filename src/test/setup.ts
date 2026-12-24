@@ -77,6 +77,7 @@ vi.mock('@tauri-apps/plugin-updater', () => ({
 // Mock typed Tauri bindings (tauri-specta generated)
 vi.mock('@/lib/tauri-bindings', () => ({
   commands: {
+    stopLiveCapture: vi.fn().mockResolvedValue({ status: 'ok', data: '' }),
     loadPreferences: vi
       .fn()
       .mockResolvedValue({ status: 'ok', data: { theme: 'system' } }),

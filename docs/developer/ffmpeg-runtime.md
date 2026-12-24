@@ -67,6 +67,12 @@ repaired. Never send a capture `SIGKILL` first as it leaves a file that no playe
 | `Cmd + Q` on macOS, which skips that     | Our copy of `tao` signals capture, preview and range exports     |
 | An update on Windows, which skips it too | `AboutDialog`, before the installer starts, for the capture only |
 
+On Windows, download the update first. Before launching the installer, ask the capture
+backend to stop even if the UI looks idle. Only a successful reply (including no active
+session) clears the recording controls and allows installation. If the stop fails or the
+reply is lost, the update stops and a retry asks again. macOS and Linux keep recording
+during installation and stop on the user's restart request.
+
 Range exports register the caller's window label and job ID before entering the blocking
 pool. Stop finishes the current cut. Window destruction cancels only that window's jobs,
 so reopening the main window on macOS can start new exports. `ExitRequested` and `Exit`
@@ -99,6 +105,24 @@ When you start FFmpeg:
 - If it writes to a temporary file, remove what an interruption leaves behind, as
   `sweep_proxy_temp_files` does, but only while no other job may still be writing one.
 - A stop that arrives during a start must cancel the start (`startup_cancelled`).
+
+## Checking shutdown on a release build
+
+The release workflow runs the Rust media tests with each platform's packaged FFmpeg.
+The range export test waits for a real child to open its progress file, then signals
+shutdown. The macOS test sets the delegate's flag in an isolated process. The About
+dialog tests simulate the installer and both successful and failed stop requests.
+
+For desktop verification, use a disposable clip and a destination containing a known
+earlier export. Record the child PID, destination checksum and temporary paths. Repeat
+during a long cut and during concatenation. After cancellation the PID must disappear,
+temporary files must be gone and the checksum must match.
+
+| Platform | Action                                                                             | Additional check                                                                                              |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| macOS    | Close the main window with another window open, reopen, then quit with Cmd+Q.      | Reopening permits a fresh export. Quitting releases capture and preview as well as range exports.             |
+| Windows  | Exit during export. Separately try an update while recording in a test install.    | A failed stop blocks installation. On success the completed recording opens and seeks through its last frame. |
+| Linux    | Exit during export. Separately restart after installing an update while recording. | Recording continues until restart, then the old session releases its devices and the MP4 opens.               |
 
 ## Encoders
 

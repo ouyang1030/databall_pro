@@ -1077,6 +1077,7 @@
   "about.downloaded": "Update downloaded! Restart to apply.",
   "about.restartNow": "Restart Now",
   "about.updateFailed": "Update failed",
+  "about.stopUnconfirmed": "Could not confirm that recording stopped. Check the recording and retry the update.",
   "about.retry": "Retry",
   "about.tagline": "Integrating Video Analysis and Tracking Data for Sport Science",
   "about.version": "Version:",

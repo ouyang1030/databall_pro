@@ -1077,6 +1077,7 @@
   "about.downloaded": "更新已下载，重启后生效。",
   "about.restartNow": "立即重启",
   "about.updateFailed": "更新失败",
+  "about.stopUnconfirmed": "无法确认录制已停止。请检查录制状态后重试更新。",
   "about.retry": "重试",
   "about.tagline": "为运动科学整合视频分析与追踪数据",
   "about.version": "版本：",

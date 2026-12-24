@@ -1077,6 +1077,7 @@
   "about.downloaded": "アップデートをダウンロードしました。再起動で適用されます。",
   "about.restartNow": "今すぐ再起動",
   "about.updateFailed": "アップデートに失敗しました",
+  "about.stopUnconfirmed": "録画の停止を確認できませんでした。録画状況を確認してから、もう一度アップデートしてください。",
   "about.retry": "再試行",
   "about.tagline": "映像分析とトラッキングデータを統合するスポーツ科学のために",
   "about.version": "バージョン:",

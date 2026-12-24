@@ -1077,6 +1077,7 @@
   "about.downloaded": "Update heruntergeladen! Zum Anwenden neu starten.",
   "about.restartNow": "Jetzt neu starten",
   "about.updateFailed": "Update fehlgeschlagen",
+  "about.stopUnconfirmed": "Es konnte nicht bestätigt werden, dass die Aufnahme beendet wurde. Prüfen Sie die Aufnahme und versuchen Sie das Update erneut.",
   "about.retry": "Wiederholen",
   "about.tagline": "Videoanalyse und Tracking-Daten für die Sportwissenschaft vereint",
   "about.version": "Version:",

@@ -1077,6 +1077,7 @@
   "about.downloaded": "¡Actualización descargada! Reinicia para aplicarla.",
   "about.restartNow": "Reiniciar ahora",
   "about.updateFailed": "Error al actualizar",
+  "about.stopUnconfirmed": "No se pudo confirmar que la grabación se haya detenido. Comprueba su estado y vuelve a intentar la actualización.",
   "about.retry": "Reintentar",
   "about.tagline": "Integrando análisis de vídeo y datos de tracking para las ciencias del deporte",
   "about.version": "Versión:",
