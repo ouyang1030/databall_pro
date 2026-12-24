@@ -1,4 +1,5 @@
-import { commands, type BurnInExportRequest } from '@/lib/bindings'
+import type { BurnInExportRequest } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 import type { VideoOverlayDimensions } from '@/features/vfx/components/VideoOverlay'
 import { getBurnInFrameCount } from '@/features/vfx/lib/burnInExport'
 

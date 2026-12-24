@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
 
 import { logger } from '@/lib/logger'
-import { commands } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 import { buildProxy } from '../lib/proxy'
 
 export interface ProxySource {

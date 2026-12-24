@@ -4,7 +4,7 @@ import type { ProxyStatus } from '@/lib/bindings'
 
 const getProxyStatus = vi.hoisted(() => vi.fn())
 const generateProxy = vi.hoisted(() => vi.fn())
-vi.mock('@/lib/bindings', () => ({
+vi.mock('@/lib/tauri-bindings', () => ({
   commands: { getProxyStatus, generateProxy },
 }))
 

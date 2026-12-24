@@ -1,4 +1,4 @@
-import { commands } from '@/lib/bindings'
+import { commands } from '@/lib/tauri-bindings'
 
 type Encode = ReturnType<typeof commands.generateProxy>
 

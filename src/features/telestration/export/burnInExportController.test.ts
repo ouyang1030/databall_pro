@@ -7,7 +7,7 @@ const commandMocks = vi.hoisted(() => ({
   cancelBurnInExport: vi.fn(),
 }))
 
-vi.mock('@/lib/bindings', () => ({ commands: commandMocks }))
+vi.mock('@/lib/tauri-bindings', () => ({ commands: commandMocks }))
 
 import { runBurnInExport } from './burnInExportController'
 import type { OverlayEncoder } from './overlayEncoder'

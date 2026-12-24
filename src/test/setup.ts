@@ -136,7 +136,23 @@ vi.mock('@/lib/tauri-bindings', () => ({
       },
     }),
     replaceAnnotations: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
-    // Saving a team fails unless a test mocks it: the store then reports it.
+    setAnnotationQualifiers: vi.fn().mockResolvedValue({
+      status: 'error',
+      error: { type: 'NotFound', message: 'Annotation not found' },
+    }),
+    analyzePlayer: vi.fn().mockResolvedValue({
+      status: 'error',
+      error: { type: 'NotFound', message: 'Player not found' },
+    }),
+    exportVideoRanges: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
+    stopVideoExport: vi.fn().mockResolvedValue({ status: 'ok', data: null }),
+    exportAnnotationList: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: null }),
+    loadDataExportRows: vi.fn().mockResolvedValue({
+      status: 'ok',
+      data: { trackingFrames: 0, providerEvents: 0 },
+    }),
     setAnnotationTeam: vi.fn().mockResolvedValue({
       status: 'error',
       error: { type: 'NotFound', message: 'Annotation not found' },
