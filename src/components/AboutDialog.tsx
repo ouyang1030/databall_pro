@@ -193,7 +193,7 @@ export function AboutDialog() {
               {t('about.updateAvailable', { version: updateState.version })}
             </div>
             {updateState.body && (
-              <div className="w-full max-h-28 overflow-y-auto rounded border border-border bg-panel/60 p-2 text-left text-[11px] leading-relaxed text-foreground whitespace-pre-wrap">
+              <div className="w-full max-h-28 overflow-y-auto rounded border border-border bg-panel/60 p-2 text-start text-[11px] leading-relaxed text-foreground whitespace-pre-wrap">
                 {updateState.body}
               </div>
             )}
@@ -244,7 +244,7 @@ export function AboutDialog() {
               <span>{t('about.updateFailed')}</span>
             </div>
             <div
-              className="w-full max-w-[260px] max-h-20 overflow-y-auto rounded border border-red-900/40 bg-red-950/30 p-2 text-left text-[11px] leading-relaxed text-red-300 whitespace-pre-wrap break-words"
+              className="w-full max-w-[260px] max-h-20 overflow-y-auto rounded border border-red-900/40 bg-red-950/30 p-2 text-start text-[11px] leading-relaxed text-red-300 whitespace-pre-wrap break-words"
               title={updateState.message}
             >
               {updateState.message}
@@ -282,7 +282,7 @@ export function AboutDialog() {
 
           <div className="mx-auto h-px w-full max-w-[200px] bg-border my-2" />
 
-          <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs text-foreground-subtle text-left px-8">
+          <div className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-xs text-foreground-subtle text-start px-8">
             <span className="font-semibold">{t('about.version')}</span>
             <span>{version}</span>
             <span className="font-semibold">{t('about.os')}</span>

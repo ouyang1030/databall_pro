@@ -100,7 +100,7 @@ function SettingsMenu({
           onClick={onProjectSettings}
           className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
-          <Settings className="mr-2 h-4 w-4" />
+          <Settings className="me-2 h-4 w-4" />
           <span>{t('header.projectSettings')}</span>
         </DropdownMenuItem>
 
@@ -108,7 +108,7 @@ function SettingsMenu({
           onClick={onReliability}
           className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
-          <span className="h-4 w-4 mr-2 flex items-center justify-center text-sm font-bold leading-none shrink-0 select-none">
+          <span className="h-4 w-4 me-2 flex items-center justify-center text-sm font-bold leading-none shrink-0 select-none">
             κ
           </span>
           <span>{t('header.reliabilityAnalysis')}</span>
@@ -120,7 +120,7 @@ function SettingsMenu({
             onClick={open}
             className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
           >
-            <Icon className="mr-2 h-4 w-4" />
+            <Icon className="me-2 h-4 w-4" />
             <span>{name}</span>
           </DropdownMenuItem>
         ))}
@@ -159,14 +159,14 @@ function ExportMenu({ align, onVideoExport, onDataExport }: ExportMenuProps) {
           onClick={onVideoExport}
           className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
-          <Video className="mr-2 h-4 w-4" />
+          <Video className="me-2 h-4 w-4" />
           <span>{t('header.videoExport')}</span>
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={onDataExport}
           className="focus:bg-panel-hover focus:text-foreground cursor-pointer"
         >
-          <FileJson className="mr-2 h-4 w-4" />
+          <FileJson className="me-2 h-4 w-4" />
           <span>{t('header.dataExport')}</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
