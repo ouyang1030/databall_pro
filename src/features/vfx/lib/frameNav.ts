@@ -97,6 +97,22 @@ export function presentationTimeOfFrame(
   return frame / effectiveFps(index)
 }
 
+/**
+ * Clip time of the picture an export at `fps` shows at `ms`. FFmpeg takes the
+ * nearest one, which in a phone's clip can be a little later: its pictures do
+ * not come at even intervals.
+ */
+export function timeOfExportedPicture(
+  index: FrameIndex | null,
+  ms: number,
+  fps: number
+): number {
+  // A picture half an interval later belongs to the next exported one. The
+  // millisecond keeps it there: the list is rounded, and so is the comparison.
+  const shown = frameOfTime(index, (ms + 500 / fps - 1) / 1000)
+  return Math.max(ms, index?.ptsMs[shown] ?? 0)
+}
+
 /** Total frame count when known (PTS list length), else `null`. */
 export function frameCount(index: FrameIndex | null): number | null {
   return hasPts(index) ? index.ptsMs.length : null

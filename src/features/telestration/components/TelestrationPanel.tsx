@@ -151,6 +151,7 @@ import {
   presentationDurationMs,
   sourceToPres,
 } from '@/features/vfx/lib/presentationTime'
+import { timeOfExportedPicture } from '@/features/vfx/lib/frameNav'
 import { makePlayerPlate, plateFrom } from '@/features/vfx/lib/playerPlate'
 import { resolveSpotlightTrailSegments } from '@/features/vfx/lib/spotlightTrail'
 import {
@@ -3317,8 +3318,20 @@ export function TelestrationPanel() {
         drawFrame: async (ctx, presSec, dims) => {
           // Same clip-end bound as presentationDurationMs above, so the overlay
           // sequence length and this mapping agree on which holds count.
-          const sourceAt = (sec: number) =>
-            presToSource(sec * 1000, clipHolds, sourceDurationSec * 1000)
+          const sourceAt = (sec: number) => {
+            const point = presToSource(
+              sec * 1000,
+              clipHolds,
+              sourceDurationSec * 1000
+            )
+            if (point.holdId !== null) return point
+            const sourceMs = timeOfExportedPicture(
+              frameIndexRef.current,
+              point.sourceMs,
+              fps
+            )
+            return { ...point, sourceMs }
+          }
           const point = sourceAt(presSec)
           const frameMs = holdSourceMsForDisplayedFrame(
             clipHolds,

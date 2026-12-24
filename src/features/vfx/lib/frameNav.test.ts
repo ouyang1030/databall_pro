@@ -10,6 +10,7 @@ import {
   presentationTimeOfFrame,
   snapMsToFramePts,
   resolveDurationSec,
+  timeOfExportedPicture,
   timeOfFrame,
 } from './frameNav'
 
@@ -136,6 +137,50 @@ describe('presentationTimeOfFrame matches the export clock', () => {
     expect(presentationTimeOfFrame(vfr, 3)).toBe(0.1)
     expect(presentationTimeOfFrame(vfr, 4)).toBeCloseTo(0.1 + 1 / 30, 9)
     expect(presentationTimeOfFrame(vfr, 6)).toBeCloseTo(0.1 + 3 / 30, 9)
+  })
+})
+
+describe('timeOfExportedPicture', () => {
+  const pictureAt = (index: FrameIndex, n: number, fps: number) =>
+    frameOfTime(
+      index,
+      timeOfExportedPicture(index, (n * 1000) / fps, fps) / 1000
+    )
+  const numbers = Array.from({ length: 40 }, (_, n) => n)
+
+  // The same clip as `burn_in.rs`
+  // `an_unevenly_timed_clip_shows_the_picture_nearest_to_each_moment`.
+  it('is the picture FFmpeg shows when they do not come evenly', () => {
+    const phone: FrameIndex = {
+      fps: 30,
+      count: 40,
+      ptsMs: numbers.map(n =>
+        Math.round((n / 30 + 0.012 * Math.sin(n * 2.3)) * 1000)
+      ),
+    }
+    expect(numbers.map(n => pictureAt(phone, n, 30))).toEqual(numbers)
+  })
+
+  it('is every second picture at half the rate', () => {
+    for (const rate of [60, 60_000 / 1001, 50]) {
+      const clip: FrameIndex = {
+        fps: rate,
+        count: 80,
+        ptsMs: Array.from({ length: 80 }, (_, n) =>
+          Math.round((n * 1000) / rate)
+        ),
+      }
+      expect(numbers.map(n => pictureAt(clip, n, rate / 2))).toEqual(
+        numbers.map(n => n * 2)
+      )
+    }
+  })
+
+  it('stays at the moment itself when the picture came before it', () => {
+    expect(timeOfExportedPicture(cfr25, 47, 25)).toBe(47)
+    // The last picture stays on while the sound goes on.
+    expect(timeOfExportedPicture(cfr25, 500, 25)).toBe(500)
+    expect(timeOfExportedPicture(null, 47, 25)).toBe(47)
   })
 })
 

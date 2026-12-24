@@ -1156,6 +1156,26 @@ mod tests {
         assert_eq!(bench.lit_columns(), expected);
     }
 
+    /// Phones record like this. The page counts on it: `timeOfExportedPicture` in `frameNav.ts`.
+    #[test]
+    fn an_unevenly_timed_clip_shows_the_picture_nearest_to_each_moment() {
+        let Some(bench) = Bench::new() else { return };
+        bench.numbered_clip("even.mp4", "30", 40.0 / 30.0, 40.0 / 30.0);
+        bench.run(
+            "-i even.mp4 -vf settb=1/90000,setpts='(N/30+0.012*sin(N*2.3))/TB' -an
+             -fps_mode passthrough -enc_time_base:v 1/90000 -c:v libx264 -crf 10 clip.mp4",
+        );
+        let shown: Vec<usize> = (0..40).collect();
+        bench
+            .session(
+                &bench.request(&bench.file("clip.mp4"), 30.0, 40.0 / 30.0),
+                vec![x264()],
+            )
+            .export(&bench.numbered_drawings(), &shown);
+        let expected: Vec<_> = shown.iter().map(|n| (*n, *n)).collect();
+        assert_eq!(bench.lit_columns(), expected);
+    }
+
     #[test]
     fn the_sound_stops_during_a_freeze_and_goes_on_after_it() {
         let Some(bench) = Bench::new() else { return };

@@ -238,6 +238,8 @@ drawings (`image2pipe`) and encodes the result once:
 - The page draws one transparent PNG per picture of the result, at the clip's own size and
   rate (`burnInFps`). Fast halves rates above 30, the other presets rates above 60.
 - `fps` puts the clip on the same grid, so every drawing lies on the picture it was made for.
+  It takes the picture nearest to each moment, and so does the page (`timeOfExportedPicture`):
+  the pictures of a phone's clip do not come at even intervals.
 - A freeze lasts a whole number of pictures (`wholeFramesMs`). `setpts` moves everything
   after the frozen picture back by that many, and `fps` repeats the picture in the gap. The
   sound is silent there and has to be encoded again; without freezes it is copied.
