@@ -33,12 +33,18 @@ export function ClipPreview({
 
   useEffect(() => {
     let isCurrent = true
-    void commands.getMediaUrl(videoPath).then(result => {
-      if (!isCurrent) return
-      if (result.status === 'error') return setHasFailed(true)
-      const separator = result.data.includes('?') ? '&' : '?'
-      setUrl(`${result.data}${separator}revision=${revision}`)
-    })
+    void commands
+      .getMediaUrl(videoPath)
+      .then(result => {
+        if (!isCurrent) return
+        if (result.status === 'error') return setHasFailed(true)
+        const separator = result.data.includes('?') ? '&' : '?'
+        setHasFailed(false)
+        setUrl(`${result.data}${separator}revision=${revision}`)
+      })
+      .catch(() => {
+        if (isCurrent) setHasFailed(true)
+      })
     return () => {
       isCurrent = false
     }

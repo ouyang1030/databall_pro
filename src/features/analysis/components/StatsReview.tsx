@@ -58,14 +58,15 @@ export function StatsReview({
       .getMediaUrl(path)
       .then(result => {
         if (cancelled) return
-        if (result.status === 'ok')
+        if (result.status === 'ok') {
+          setFailed(false)
           setUrl(
             result.data +
               (result.data.includes('?') ? '&' : '?') +
               'revision=' +
               revision
           )
-        else setFailed(true)
+        } else setFailed(true)
       })
       .catch(() => {
         if (!cancelled) setFailed(true)

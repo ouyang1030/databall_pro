@@ -132,6 +132,20 @@ function pendingExport() {
 }
 
 describe('what is cut', () => {
+  it('retries a failed preview when the video is refreshed in place', async () => {
+    await open()
+    const preview = () => document.querySelector('video')
+    await waitFor(() => expect(preview()?.src).toContain('revision='))
+    fireEvent.error(preview()!)
+    expect(preview()).toBeNull()
+    act(() => usePlaybackStore.getState().refreshVideoSource())
+    await waitFor(() =>
+      expect(preview()?.src).toContain(
+        `revision=${usePlaybackStore.getState().videoRevision}`
+      )
+    )
+  })
+
   it('asks where to save first, then cuts every annotation in order', async () => {
     const { onOpenChange } = await open()
     expect(screen.getByText('3 clips (00:11.0)')).toBeInTheDocument()
