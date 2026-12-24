@@ -7,6 +7,7 @@ import {
   frameOfTime,
   snapMsToFramePts,
 } from '@/features/vfx/lib/frameNav'
+import { readVideoCrops } from '@/features/vfx/lib/videoCrops'
 import type { DrawSourceFrame } from '@/features/vfx/drawers/types'
 
 const DEFAULT_TIMEOUT_MS = 10_000
@@ -82,6 +83,31 @@ function frameToleranceMs(index: FrameIndex | null, frame: number): number {
 }
 
 /**
+ * The picture in the colours of the file, which the exported picture around it
+ * has as well. The macOS webview gives a video to a 2D canvas in the colours of
+ * the screen, up to 11 levels brighter, but to WebGL as it is in the file.
+ */
+function inFileColours(frame: DrawSourceFrame): DrawSourceFrame {
+  const { image, width, height } = frame
+  const pixels = readVideoCrops(image, [{ x: 0, y: 0, width: 1, height: 1 }], {
+    cellWidth: width,
+    cellHeight: height,
+    columns: 1,
+    width,
+    height,
+  })
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!pixels || !ctx) return frame
+  const copy = ctx.createImageData(width, height)
+  copy.data.set(pixels)
+  ctx.putImageData(copy, 0, 0)
+  return { ...frame, image: canvas }
+}
+
+/**
  * Decoder surface for effects that read the picture during an export: the
  * magnifier and the outlines of players in front of what is drawn on the
  * pitch. It is loaded from the original file and confirms the requested frame
@@ -95,6 +121,7 @@ export class BurnInSourceFrameController {
   private readonly signal: AbortSignal | undefined
   private ready: Promise<void> | null = null
   private lastPtsMs: number | null = null
+  private copied: DrawSourceFrame | null = null
   private failures = 0
 
   constructor({
@@ -118,12 +145,12 @@ export class BurnInSourceFrameController {
     this.source = resolveSource(inputPath)
   }
 
-  /** Like `frameAt`, for a picture the export can do without: null when it
+  /** For outlines, which the export can do without: null when the picture
    *  cannot be had. */
   async frameIfAvailable(sourceMs: number): Promise<DrawSourceFrame | null> {
     if (this.failures >= MAX_FAILURES) return null
     try {
-      return await this.frameAt(sourceMs)
+      return await this.seekTo(sourceMs)
     } catch (error) {
       if (this.signal?.aborted) throw error
       this.failures += 1
@@ -135,7 +162,14 @@ export class BurnInSourceFrameController {
     }
   }
 
+  /** For copying the picture into a drawing. */
   async frameAt(sourceMs: number): Promise<DrawSourceFrame> {
+    const frame = await this.seekTo(sourceMs)
+    if (this.copied?.id !== frame.id) this.copied = inFileColours(frame)
+    return this.copied
+  }
+
+  private async seekTo(sourceMs: number): Promise<DrawSourceFrame> {
     await this.ensureReady()
     const ptsMs = snapMsToFramePts(this.frameIndex, sourceMs)
     if (this.lastPtsMs !== ptsMs) {
@@ -155,6 +189,7 @@ export class BurnInSourceFrameController {
 
   dispose(): void {
     this.lastPtsMs = null
+    this.copied = null
     this.video.pause()
     this.video.removeAttribute('src')
     this.video.load()

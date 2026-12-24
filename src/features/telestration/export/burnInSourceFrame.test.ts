@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { FrameIndex } from '@/lib/bindings'
+
+const readVideoCrops = vi.hoisted(() => vi.fn())
+vi.mock('@/features/vfx/lib/videoCrops', () => ({ readVideoCrops }))
 
 import { BurnInSourceFrameController } from './burnInSourceFrame'
 
@@ -78,6 +81,11 @@ const frameIndex: FrameIndex = {
   ptsMs: [0, 40, 80, 1000, 1040],
 }
 
+beforeEach(() => {
+  readVideoCrops.mockReset()
+  readVideoCrops.mockReturnValue(null)
+})
+
 describe('BurnInSourceFrameController', () => {
   it('confirms an exact original frame and reuses repeated hold PTS', async () => {
     const video = new FakeVideo()
@@ -147,6 +155,44 @@ describe('BurnInSourceFrameController', () => {
     expect((await controller.frameAt(41)).id).toBe(first.id)
     expect((await controller.frameAt(80)).id).not.toBe(first.id)
     controller.dispose()
+  })
+
+  it('copies the picture as it is in the file, once through a freeze', async () => {
+    readVideoCrops.mockImplementation((_image, _crops, sheet) =>
+      new Uint8Array(sheet.width * sheet.height * 4).fill(88)
+    )
+    const putImageData = vi.fn()
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({
+        createImageData: (width: number, height: number) => ({
+          data: new Uint8ClampedArray(width * height * 4),
+        }),
+        putImageData,
+      } as unknown as RenderingContext)
+    const video = new FakeVideo()
+    const controller = new BurnInSourceFrameController({
+      inputPath: '/original.mp4',
+      frameIndex,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      resolveSource: path => path,
+    })
+
+    const { image, width, height } = await controller.frameAt(40)
+    expect(image).toBeInstanceOf(HTMLCanvasElement)
+    expect(image).toMatchObject({ width, height })
+    expect(readVideoCrops.mock.calls[0]?.[0]).toBe(video)
+    expect(putImageData.mock.calls[0]?.[0].data[0]).toBe(88)
+
+    expect((await controller.frameAt(41)).image).toBe(image)
+    expect(readVideoCrops).toHaveBeenCalledTimes(1)
+    expect((await controller.frameAt(80)).image).not.toBe(image)
+
+    // Outlines are read from the video itself.
+    expect((await controller.frameIfAvailable(80))?.image).toBe(video)
+    expect(readVideoCrops).toHaveBeenCalledTimes(2)
+    controller.dispose()
+    getContext.mockRestore()
   })
 
   it('goes without a picture the export can do without, and stops asking', async () => {

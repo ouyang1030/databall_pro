@@ -285,4 +285,6 @@ presentation frame maps to source time, snaps through the frame index, waits for
 and `requestVideoFrameCallback`, and verifies the decoded `mediaTime` within
 half a source-frame interval. A repeated PTS in a hold reuses the confirmed
 frame. `DrawContext.sourceFrame` makes this pixel source explicit; the drawer
-never falls back to an unrelated editor frame.
+never falls back to an unrelated editor frame. A picture that is copied into a
+drawing is read through WebGL: the macOS webview brightens a video on a 2D canvas
+to suit the screen, and the copy would stand out in the exported file.
