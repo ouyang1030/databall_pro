@@ -72,8 +72,11 @@ Es zeigt auch die Linien des Spielfelds, solange **Spielfeld-Überlagerung anzei
 eingeschaltet ist, und Rahmen um die Spieler, solange der Reiter **KI-Tracking** der
 Zeitleiste offen ist.
 
-## Große Videos
+## Große Videos und HDR-Videos
 
-Ist ein Clip breiter als 1920 Pixel, bereitet die App eine leichtere Kopie vor, damit er
-flüssig läuft, und zeigt oben den Fortschritt. Ab der nächsten Pause spielt sie die Kopie ab.
-Der Export verwendet das Original.
+Ist ein Clip breiter als 1920 Pixel oder in HDR, wie viele Smartphones ihn aufnehmen, bereitet
+die App eine leichtere Kopie vor, damit er flüssig läuft, und zeigt oben den Fortschritt. Ab
+der nächsten Pause spielt sie die Kopie ab. Der Export verwendet das Original.
+
+Was du aus einem HDR-Video schneidest oder exportierst, ist ein normales Video, das jeder
+Bildschirm richtig zeigt. Das Original bleibt in HDR.

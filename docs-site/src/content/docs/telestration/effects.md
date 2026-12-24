@@ -69,8 +69,11 @@ rate of 50 or 60.
 It also shows the lines of the pitch while **Show field overlay** is on, and boxes around the
 players while the **AI Tracking** tab of the timeline is open.
 
-## Large videos
+## Large and HDR videos
 
-If a clip is more than 1920 pixels wide, the app prepares a lighter copy so that it plays
-smoothly, and shows the progress at the top. The copy takes over at the next pause. The
-export uses the original.
+If a clip is more than 1920 pixels wide or in HDR, as many phones record it, the app prepares
+a lighter copy so that it plays smoothly, and shows the progress at the top. The copy takes
+over at the next pause. The export uses the original.
+
+What you cut or export from an HDR video is a normal video, which every screen can show. The
+original stays in HDR.
