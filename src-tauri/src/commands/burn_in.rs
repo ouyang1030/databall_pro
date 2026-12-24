@@ -349,7 +349,17 @@ impl BurnInJob {
             Some(_) => args.extend(["-c:a", "aac", "-ar", "48000", "-ac", "2"].map(String::from)),
             None => args.extend(["-c:a", "copy"].map(String::from)),
         }
-        args.extend(["-map_metadata", "0", "-progress", "pipe:1"].map(String::from));
+        args.extend(
+            [
+                "-map_metadata",
+                "0",
+                "-movflags",
+                "+faststart",
+                "-progress",
+                "pipe:1",
+            ]
+            .map(String::from),
+        );
         args.push(self.partial.to_string_lossy().to_string());
         args
     }
@@ -1157,6 +1167,9 @@ mod tests {
         bench
             .session(&request, vec![x264()])
             .export(&bench.numbered_drawings(), &shown);
+        let mp4 = std::fs::read(bench.file("export.mp4")).unwrap();
+        let atom = |name: &[u8]| mp4.windows(4).position(|bytes| bytes == name).unwrap();
+        assert!(atom(b"moov") < atom(b"mdat"));
         let expected: Vec<_> = shown.iter().map(|n| (n % 40, n % 40)).collect();
         assert_eq!(bench.lit_columns(), expected);
     }
