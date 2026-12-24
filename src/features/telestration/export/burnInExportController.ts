@@ -75,6 +75,8 @@ export async function runBurnInExport({
     }
     encoder = await createEncoder(dims.width, dims.height)
     const { ctx, blank, ahead } = encoder
+    // Text runs as in the preview, whose canvas takes this from the page.
+    ctx.direction = document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr'
 
     const send = async (frameIndex: number, png: string) => {
       throwIfAborted(signal)

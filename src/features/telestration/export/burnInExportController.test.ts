@@ -274,6 +274,23 @@ describe('runBurnInExport', () => {
       expect(encoder.dispose).toHaveBeenCalled()
     })
 
+    it.each(['ltr', 'rtl'] as const)(
+      'writes text %s like the page',
+      async dir => {
+        document.documentElement.dir = dir
+        const { encoder } = encoderByHand(2)
+        const seen: string[] = []
+        await start(encoder, {
+          drawFrame: ({ direction }) => {
+            seen.push(direction)
+            return false
+          },
+        })
+        expect(new Set(seen)).toEqual(new Set([dir]))
+        document.documentElement.dir = ''
+      }
+    )
+
     it('encodes nothing for the frames without drawings', async () => {
       const { encoder, pictures } = encoderByHand(2)
       const exported = start(encoder, {
