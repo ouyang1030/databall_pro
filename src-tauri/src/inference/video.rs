@@ -87,6 +87,17 @@ pub fn probe(ffmpeg: &Path, video_path: &Path) -> InferenceResult<VideoProbe> {
 /// `Stream #0:0(und): Video: h264 (High) ..., 1920x1080 [SAR 1:1 ...], 25 fps`.
 /// Only `Video:` lines are considered for dimensions/fps so an audio stream
 /// can't confuse it.
+/// Whether the stream described up to here is shown turned by a quarter, by the
+/// rest of its description. Phones store a video filmed upright lying down with a
+/// note to turn it, which FFmpeg and the webview follow.
+fn is_shown_turned<'a>(rest: impl Iterator<Item = &'a str>) -> bool {
+    let turn =
+        regex::Regex::new(r"(?i)display ?matrix: rotation of (-?[\d.]+)").expect("static regex");
+    rest.take_while(|line| !line.contains("Stream #"))
+        .find_map(|line| turn.captures(line)?[1].parse::<f64>().ok())
+        .is_some_and(|degrees| (degrees.abs() % 180.0 - 90.0).abs() < 1.0)
+}
+
 fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
     let dims = regex::Regex::new(r"(\d{2,5})x(\d{2,5})").expect("static regex");
     let fps_re = regex::Regex::new(r"([\d.]+) fps").expect("static regex");
@@ -101,13 +112,14 @@ fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
         duration_s = h * 3600.0 + m * 60.0 + s;
     }
 
-    for line in ffmpeg_stderr.lines() {
+    let mut lines = ffmpeg_stderr.lines();
+    while let Some(line) = lines.next() {
         if !line.contains("Video:") {
             continue;
         }
         for capture in dims.captures_iter(line) {
-            let width: usize = capture[1].parse().ok()?;
-            let height: usize = capture[2].parse().ok()?;
+            let mut width: usize = capture[1].parse().ok()?;
+            let mut height: usize = capture[2].parse().ok()?;
             // Skip false positives like "0x1234" hex-ish tags: real video
             // dimensions are even and ≥ 64 in practice.
             if width >= 64 && height >= 64 {
@@ -115,6 +127,9 @@ fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
                     .captures(line)
                     .and_then(|c| c[1].parse::<f64>().ok())
                     .unwrap_or(0.0);
+                if is_shown_turned(lines) {
+                    std::mem::swap(&mut width, &mut height);
+                }
                 return Some(VideoProbe {
                     width,
                     height,
@@ -545,6 +560,33 @@ Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'match.mp4':
         assert_eq!((p.width, p.height), (3840, 2160));
         assert!((p.fps - 29.97).abs() < 1e-9);
         assert_eq!(p.duration_s, 0.0);
+    }
+
+    #[test]
+    fn a_clip_filmed_upright_has_the_size_it_is_shown_in() {
+        let ffmpeg = crate::commands::video::get_ffmpeg_path().expect("ffmpeg is required");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run = |args: &str| {
+            let done = Command::new(&ffmpeg)
+                .args(["-v", "error", "-y"])
+                .args(args.split(' '))
+                .current_dir(dir.path())
+                .status();
+            assert!(done.is_ok_and(|status| status.success()), "{args}");
+        };
+        run("-f lavfi -i testsrc2=size=320x180:rate=25:duration=0.2 -c:v libx264 lying.mp4");
+        for (degrees, size) in [
+            (0, (320, 180)),
+            (90, (180, 320)),
+            (-90, (180, 320)),
+            (180, (320, 180)),
+        ] {
+            run(&format!(
+                "-display_rotation {degrees} -i lying.mp4 -c copy turned.mp4"
+            ));
+            let probe = probe(&ffmpeg, &dir.path().join("turned.mp4")).expect("clip probes");
+            assert_eq!((probe.width, probe.height), size, "{degrees} degrees");
+        }
     }
 
     #[test]
