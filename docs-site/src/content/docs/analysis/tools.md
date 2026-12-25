@@ -131,7 +131,7 @@ Choose a player on the left. Both teams attack to the right.
   once. Click the large share to watch each stay. **Exact range** takes coordinates
   and video frames.
 
-**Copy** and **Save** export the picture.
+The two buttons above the map copy the picture or save it as a PNG file.
 
 ![A player heatmap on the pitch](../../../assets/player_heatmap.png)
 

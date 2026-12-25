@@ -134,7 +134,7 @@ Wähle links einen Spieler. Beide Teams greifen nach rechts an.
   zählt die Zeit einmal. Ein Klick auf den großen Anteil spielt jeden Aufenthalt ab. **Genauer
   Bereich** nimmt Koordinaten und Videobilder an.
 
-**Kopieren** und **Speichern** geben das Bild aus.
+Die beiden Schaltflächen über der Karte kopieren das Bild oder speichern es als PNG-Datei.
 
 ![Eine Spieler-Heatmap auf dem Spielfeld](../../../../assets/player_heatmap.png)
 

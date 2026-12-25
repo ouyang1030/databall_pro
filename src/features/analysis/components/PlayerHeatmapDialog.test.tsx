@@ -205,6 +205,8 @@ describe('the heatmap', () => {
     vi.mocked(save).mockResolvedValue('/tmp/out/heatmap.png')
     const user = open()
     await waitFor(() => expect(button('Copy')).toBeEnabled())
+    for (const name of ['Copy', 'Save'])
+      expect(button(name)).toHaveTextContent('')
     await user.click(button('Copy'))
     await waitFor(() => expect(writeImage).toHaveBeenCalled())
     await user.click(button('Save'))

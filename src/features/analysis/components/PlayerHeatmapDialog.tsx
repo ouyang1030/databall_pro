@@ -398,23 +398,25 @@ function Heatmap({
       <div className="ms-auto flex gap-2">
         <Button
           variant="outline"
-          size="sm"
-          className="h-8 text-xs"
+          size="icon"
+          className="size-8"
+          aria-label={t('analysis.heatmap.copy')}
+          title={t('analysis.heatmap.copy')}
           disabled={isEmpty}
           onClick={copy}
         >
-          <Copy className="size-3.5" />
-          {t('analysis.heatmap.copy')}
+          <Copy className="size-3.5" aria-hidden="true" />
         </Button>
         <Button
           variant="outline"
-          size="sm"
-          className="h-8 text-xs"
+          size="icon"
+          className="size-8"
+          aria-label={t('analysis.heatmap.save')}
+          title={t('analysis.heatmap.save')}
           disabled={isEmpty}
           onClick={savePicture}
         >
-          <Download className="size-3.5" />
-          {t('analysis.heatmap.save')}
+          <Download className="size-3.5" aria-hidden="true" />
         </Button>
       </div>
       <div className="mx-auto w-full max-w-[calc((100dvh-15rem)*1.42)] space-y-2">
@@ -477,7 +479,8 @@ function Heatmap({
             {t('analysis.heatmap.low')}
             <span
               aria-hidden="true"
-              className="h-2.5 w-24 rounded-sm border border-border bg-[#F0F5F0]"
+              // From border to border: under it the gradient would begin anew.
+              className="h-2.5 w-24 rounded-sm border border-border bg-[#F0F5F0] bg-origin-border"
               style={{ backgroundImage: heatmapScale(side) }}
             />
             {t('analysis.heatmap.high')}
