@@ -161,7 +161,7 @@ Provider selection
   → compressed byte-preserving source archive, written beside the next steps
   → lossless raw-event retention
   → canonical event normalization
-  → batched tracking and ball staging
+  → batched tracking and ball staging, then a check that no frame repeats a player
   → versioned tracking QC and synchronization gate
   → event/frame synchronization
   → versioned tracking/event conversion
@@ -670,6 +670,13 @@ The structural tables preserve information needed before synchronization:
 
 All four are keyed by `project_id` and `dataset_id`, written transactionally
 while the dataset is staged, and removed only with that staged dataset.
+
+`provider_tracking_frames` has no primary key. It holds a row per player per
+frame, 3 to 7 million for a match, and an index of them took more than half the
+time of a replacement and most of the file. What the key guaranteed is checked instead:
+`assert_unique_player_rows` refuses a dataset that lists a player twice in one
+frame, once after the tracking is staged and again at activation. Keep the
+keys of the other provider tables; they are small.
 
 The two event tables are keyed differently on purpose. `provider_raw_events`
 is keyed by `source_event_id`, the provider's own id, and `provider_events` by

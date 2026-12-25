@@ -143,12 +143,17 @@ On every open, `init_schema` in `src-tauri/src/db/duckdb.rs`
 1. creates missing tables and columns,
 2. rebuilds `provider_events` if it still has the old key, which DuckDB cannot change in
    place,
-3. runs the numbered `MIGRATIONS`, as SQLite does. Do not use 1 or 2: real files have
+3. rebuilds `provider_tracking_frames` if it still has a primary key,
+4. runs the numbered `MIGRATIONS`, as SQLite does. Do not use 1 or 2: real files have
    already recorded 2.
 
-Step 2 looks at the table and not at a version number, because a number is only a claim: a
-real project file already recorded version 2 while its table was unchanged. If a skipped
-change would make files unusable, check the shape too.
+Steps 2 and 3 look at the table and not at a version number, because a number is only a
+claim: a real project file already recorded version 2 while its table was unchanged. If a
+skipped change would make files unusable, check the shape too.
+
+Step 3 only makes a replacement faster, so if it fails the project opens anyway, a warning is
+logged, and the next open tries again. The file does not get smaller: DuckDB keeps the freed
+space for later imports.
 
 Try a change on **copies** of real projects before you trust it; unit tests did not find that
 case. This opens a copy through `init_schema`:

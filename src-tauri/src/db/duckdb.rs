@@ -194,6 +194,59 @@ fn rekey_provider_events_by_event_id(conn: &mut Connection) -> AppResult<()> {
         .map_err(|error| AppError::Database(error.to_string()))
 }
 
+/// Rebuilds `provider_tracking_frames` without a primary key. DuckDB cannot
+/// drop one in place; the `CREATE TABLE` here must stay the baseline's.
+const UNKEY_PROVIDER_TRACKING_FRAMES: &str = r#"
+CREATE TABLE provider_tracking_frames_unkeyed (
+    project_id VARCHAR NOT NULL,
+    dataset_id VARCHAR NOT NULL,
+    frame_id BIGINT NOT NULL,
+    provider_frame_id VARCHAR NOT NULL,
+    timestamp_ms BIGINT NOT NULL,
+    period_id INTEGER NOT NULL,
+    period_time_ms BIGINT NOT NULL,
+    player_id VARCHAR NOT NULL,
+    team_id VARCHAR NOT NULL,
+    jersey INTEGER,
+    is_goalkeeper BOOLEAN NOT NULL,
+    x DOUBLE NOT NULL,
+    y DOUBLE NOT NULL
+);
+
+INSERT INTO provider_tracking_frames_unkeyed BY NAME
+SELECT * FROM provider_tracking_frames;
+
+DROP TABLE provider_tracking_frames;
+
+ALTER TABLE provider_tracking_frames_unkeyed RENAME TO provider_tracking_frames;
+"#;
+
+/// Applies `UNKEY_PROVIDER_TRACKING_FRAMES` to a database whose player rows
+/// still have the key, going by the table and not by a ledger version, as
+/// `rekey_provider_events_by_event_id` does.
+fn unkey_provider_tracking_frames(conn: &mut Connection) -> AppResult<()> {
+    let keyed: bool = conn
+        .query_row(
+            "SELECT COUNT(*) > 0 FROM duckdb_constraints()
+              WHERE table_name = 'provider_tracking_frames'
+                AND constraint_type = 'PRIMARY KEY'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    if !keyed {
+        return Ok(());
+    }
+    log::info!("Rebuilding provider_tracking_frames without its primary key");
+    let tx = conn
+        .transaction()
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    tx.execute_batch(UNKEY_PROVIDER_TRACKING_FRAMES)
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    tx.commit()
+        .map_err(|error| AppError::Database(error.to_string()))
+}
+
 /// Bring the connected database up to the latest known schema version.
 ///
 /// Each pending migration runs inside its own transaction together with its
@@ -515,6 +568,9 @@ impl DuckDb {
                     PRIMARY KEY (project_id, dataset_id)
                 );
 
+                -- No primary key: a match has millions of these rows, and keeping
+                -- an index of them took most of the time a replacement took.
+                -- `assert_unique_player_rows` checks what the key guaranteed.
                 CREATE TABLE IF NOT EXISTS provider_tracking_frames (
                     project_id VARCHAR NOT NULL,
                     dataset_id VARCHAR NOT NULL,
@@ -528,8 +584,7 @@ impl DuckDb {
                     jersey INTEGER,
                     is_goalkeeper BOOLEAN NOT NULL,
                     x DOUBLE NOT NULL,
-                    y DOUBLE NOT NULL,
-                    PRIMARY KEY (project_id, dataset_id, frame_id, player_id)
+                    y DOUBLE NOT NULL
                 );
 
                 CREATE TABLE IF NOT EXISTS provider_frame_metadata (
@@ -778,6 +833,11 @@ impl DuckDb {
             .map_err(|e| AppError::Database(e.to_string()))?;
 
             rekey_provider_events_by_event_id(conn)?;
+            // The table works with the key too, only slower, so a project that
+            // cannot be rebuilt now still opens; the next open tries again.
+            if let Err(error) = unkey_provider_tracking_frames(conn) {
+                log::warn!("Could not drop the key of provider_tracking_frames: {error}");
+            }
             apply_schema_migrations(conn)
         })
     }
@@ -1114,18 +1174,18 @@ mod tests {
         }
     }
 
-    fn provider_events_shape(db: &DuckDb) -> Vec<(String, String, String)> {
+    fn table_shape(db: &DuckDb, table: &str) -> Vec<(String, String, String)> {
         db.with_conn(|conn| {
             let mut statement = conn
                 .prepare(
                     "SELECT column_name, data_type, is_nullable
                        FROM information_schema.columns
-                      WHERE table_name = 'provider_events'
+                      WHERE table_name = ?
                       ORDER BY ordinal_position",
                 )
                 .map_err(|error| AppError::Database(error.to_string()))?;
             let columns = statement
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .query_map([table], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
                 .map_err(|error| AppError::Database(error.to_string()))?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| AppError::Database(error.to_string()))?;
@@ -1139,7 +1199,7 @@ mod tests {
     #[test]
     fn a_ledger_that_already_claims_a_later_version_does_not_block_the_rekey() {
         let db = setup_duckdb();
-        let fresh = provider_events_shape(&db);
+        let fresh = table_shape(&db, "provider_events");
         db.with_conn(|conn| {
             conn.execute_batch(LEGACY_PROVIDER_EVENTS)
                 .map_err(|error| AppError::Database(error.to_string()))?;
@@ -1162,7 +1222,7 @@ mod tests {
         // The marker is recorded after the stale 2, once the table is rebuilt.
         assert_eq!(recorded_versions(&db), vec![BASELINE_SCHEMA_VERSION, 2, 3]);
         // The rebuilt table is the one a new database gets.
-        assert_eq!(provider_events_shape(&db), fresh);
+        assert_eq!(table_shape(&db, "provider_events"), fresh);
         let event_id: i64 = db
             .with_conn(|conn| {
                 conn.query_row("SELECT event_id FROM provider_events", [], |row| row.get(0))
@@ -1170,6 +1230,130 @@ mod tests {
             })
             .unwrap();
         assert_eq!(event_id, 12);
+    }
+
+    /// Gives `provider_tracking_frames` the key every project file had, and
+    /// three rows in an order the key would not produce.
+    fn key_player_rows(db: &DuckDb) {
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "DROP TABLE provider_tracking_frames;
+                 CREATE TABLE provider_tracking_frames (
+                     project_id VARCHAR NOT NULL,
+                     dataset_id VARCHAR NOT NULL,
+                     frame_id BIGINT NOT NULL,
+                     provider_frame_id VARCHAR NOT NULL,
+                     timestamp_ms BIGINT NOT NULL,
+                     period_id INTEGER NOT NULL,
+                     period_time_ms BIGINT NOT NULL,
+                     player_id VARCHAR NOT NULL,
+                     team_id VARCHAR NOT NULL,
+                     jersey INTEGER,
+                     is_goalkeeper BOOLEAN NOT NULL,
+                     x DOUBLE NOT NULL,
+                     y DOUBLE NOT NULL,
+                     PRIMARY KEY (project_id, dataset_id, frame_id, player_id)
+                 );
+                 INSERT INTO provider_tracking_frames
+                 VALUES ('p', 'd', 2, 's-2', 80, 1, 40, 'p1', 'home', 1, TRUE, -50.5, 0.25),
+                        ('p', 'd', 1, 's-1', 40, 1, 0, 'p2', 'away', NULL, FALSE, 12, -30.75),
+                        ('p', 'd', 1, 's-1', 40, 1, 0, 'p1', 'home', 1, TRUE, -50, 0.5);",
+            )
+            .map_err(|error| AppError::Database(error.to_string()))
+        })
+        .unwrap();
+    }
+
+    /// Every player row as text, in the order the table stores them.
+    fn player_rows(db: &DuckDb) -> Vec<String> {
+        db.with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT CAST(player_row AS VARCHAR) FROM provider_tracking_frames AS player_row",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let rows = statement
+                .query_map([], |row| row.get(0))
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(rows)
+        })
+        .unwrap()
+    }
+
+    /// The table's identity, which a rebuild changes, and whether it has a key.
+    fn player_table(db: &DuckDb) -> (i64, bool) {
+        db.with_conn(|conn| {
+            conn.query_row(
+                "SELECT table_oid, has_primary_key FROM duckdb_tables()
+                  WHERE table_name = 'provider_tracking_frames'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|error| AppError::Database(error.to_string()))
+        })
+        .unwrap()
+    }
+
+    /// The ledger claims a later version on purpose: the rebuild must go by the
+    /// table and not by that number.
+    #[test]
+    fn player_rows_from_before_lose_their_key_and_nothing_else() {
+        let db = setup_duckdb();
+        let fresh = table_shape(&db, "provider_tracking_frames");
+        assert!(!player_table(&db).1);
+        key_player_rows(&db);
+        db.with_conn(|conn| {
+            conn.execute("INSERT INTO schema_version (version) VALUES (999)", [])
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
+        .unwrap();
+        let before = player_rows(&db);
+        assert_eq!(before.len(), 3);
+        assert!(player_table(&db).1);
+
+        db.init_schema().unwrap();
+
+        let rebuilt = player_table(&db);
+        assert!(!rebuilt.1);
+        assert_eq!(player_rows(&db), before);
+        assert_eq!(table_shape(&db, "provider_tracking_frames"), fresh);
+        // A table without the key is left alone.
+        db.init_schema().unwrap();
+        assert_eq!(player_table(&db), rebuilt);
+    }
+
+    #[test]
+    fn a_project_whose_player_rows_cannot_be_rebuilt_still_opens() {
+        let db = setup_duckdb();
+        key_player_rows(&db);
+        let before = (player_rows(&db), player_table(&db));
+        // The name the rebuild needs is taken, so it fails after it started.
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE provider_tracking_frames_unkeyed (x INTEGER);
+                 DELETE FROM schema_version WHERE version > 1;",
+            )
+            .map_err(|error| AppError::Database(error.to_string()))
+        })
+        .unwrap();
+
+        db.init_schema().unwrap();
+
+        assert_eq!((player_rows(&db), player_table(&db)), before);
+        // The steps after it ran.
+        assert_eq!(recorded_versions(&db), known_versions());
+
+        // Once nothing is in the way, the next open finishes it.
+        db.with_conn(|conn| {
+            conn.execute_batch("DROP TABLE provider_tracking_frames_unkeyed;")
+                .map_err(|error| AppError::Database(error.to_string()))
+        })
+        .unwrap();
+        db.init_schema().unwrap();
+        assert!(!player_table(&db).1);
+        assert_eq!(player_rows(&db), before.0);
     }
 
     #[test]

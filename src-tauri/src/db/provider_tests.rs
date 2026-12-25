@@ -1088,13 +1088,19 @@ fn a_rejected_frame_batch_leaves_no_partial_rows() {
     db.append_provider_frames("project", "dataset", &[frame(0, 0)])
         .unwrap();
 
-    // Frame 1 is new, so its metadata row is accepted; the two identical
-    // player ids then collide on provider_tracking_frames' primary key.
-    let mut conflicting = frame(1, 100);
-    conflicting.players.push(conflicting.players[0].clone());
+    // Frame 1 is new, so its metadata and player rows are accepted; its ball
+    // then collides with the row that already has the ball table's key.
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO provider_ball_positions (project_id, dataset_id, frame_id, x, y)
+             VALUES ('project', 'dataset', 1, 0, 0)",
+        )
+        .map_err(|error| AppError::Database(error.to_string()))
+    })
+    .unwrap();
     let error = db
-        .append_provider_frames("project", "dataset", &[conflicting])
-        .expect_err("the duplicate player row must be rejected");
+        .append_provider_frames("project", "dataset", &[frame(1, 100)])
+        .expect_err("the duplicate ball row must be rejected");
     assert!(matches!(error, AppError::Database(_)), "{error:?}");
 
     db.with_conn(|conn| {
@@ -1116,7 +1122,7 @@ fn a_rejected_frame_batch_leaves_no_partial_rows() {
             "orphaned frame metadata"
         );
         assert_eq!(count("provider_tracking_frames"), 0);
-        assert_eq!(count("provider_ball_positions"), 0);
+        assert_eq!(count("provider_ball_positions"), 1);
         // The batch that did succeed is untouched.
         assert_eq!(
             conn.query_row(
@@ -1131,6 +1137,67 @@ fn a_rejected_frame_batch_leaves_no_partial_rows() {
         Ok(())
     })
     .unwrap();
+}
+
+/// The table has no key, so activation is what keeps a dataset with a repeated
+/// player from being read, whoever staged it.
+#[test]
+fn a_dataset_with_a_player_twice_in_one_frame_is_never_activated() {
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+    let mut teammate = frame(0, 0).players[0].clone();
+    teammate.player_id = "player-2".to_string();
+    let stage = |dataset_id: &str, frames: &[ProviderFrameSample]| {
+        db.begin_provider_dataset(NewProviderDataset {
+            project_id: "project",
+            dataset_id,
+            kind: ProviderBundleKind::CanonicalCsv,
+            match_id: None,
+            frame_rate: 10.0,
+            archive_path: "archive.zip",
+            manifest_json: "{}",
+        })
+        .unwrap();
+        db.append_provider_frames("project", dataset_id, frames)
+            .unwrap();
+        let unique = db.assert_unique_player_rows("project", dataset_id);
+        let activated = db.activate_provider_dataset(
+            "project",
+            dataset_id,
+            ProviderBundleKind::CanonicalCsv,
+            Vec::new(),
+            Vec::new(),
+        );
+        (unique, activated)
+    };
+
+    // One player in two frames and two players in one frame are not repeats,
+    // nor is the same player and frame in another dataset.
+    let mut both = frame(1, 100);
+    both.players.push(teammate.clone());
+    let (unique, activated) = stage("first", &[frame(0, 0), both.clone()]);
+    unique.unwrap();
+    activated.unwrap();
+    let (unique, activated) = stage("second", &[frame(0, 0), both.clone()]);
+    unique.unwrap();
+    activated.unwrap();
+
+    let mut repeated = both;
+    repeated.players.push(teammate);
+    let (unique, activated) = stage("third", &[frame(0, 0), repeated]);
+    for error in [unique.unwrap_err(), activated.unwrap_err()] {
+        assert!(matches!(error, AppError::Validation(_)), "{error:?}");
+        let message = error.to_string();
+        assert!(
+            message.contains("player-2") && message.contains("source-1"),
+            "{message}"
+        );
+    }
+    assert_eq!(
+        db.active_provider_dataset_id("project").unwrap().as_deref(),
+        Some("second")
+    );
 }
 
 #[test]

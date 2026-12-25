@@ -52,6 +52,33 @@ pub struct ProviderDatasetRecord {
     pub manifest_json: String,
 }
 
+fn reject_repeated_player(
+    conn: &duckdb::Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<()> {
+    let repeated: Option<(String, String)> = conn
+        .query_row(
+            "SELECT player_id, ANY_VALUE(provider_frame_id)
+               FROM provider_tracking_frames
+              WHERE project_id = ? AND dataset_id = ?
+              GROUP BY frame_id, player_id
+             HAVING COUNT(*) > 1
+              ORDER BY frame_id, player_id
+              LIMIT 1",
+            [project_id, dataset_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    match repeated {
+        None => Ok(()),
+        Some((player_id, frame)) => Err(AppError::Validation(format!(
+            "Provider tracking lists player {player_id} more than once in frame {frame}"
+        ))),
+    }
+}
+
 /// One batch's rows of `provider_tracking_frames`, column by column in the
 /// table's order, or `None` when no frame has a player.
 ///
@@ -625,6 +652,15 @@ impl DuckDb {
         })
     }
 
+    /// Fails if one frame of the dataset holds a player more than once.
+    ///
+    /// The table has no key that would reject the second row, and a TRACAB or
+    /// TGV file can list a player twice. Quality and synchronization would count
+    /// both, so an import checks this before them.
+    pub fn assert_unique_player_rows(&self, project_id: &str, dataset_id: &str) -> AppResult<()> {
+        self.with_conn(|conn| reject_repeated_player(conn, project_id, dataset_id))
+    }
+
     /// Point each period's canonical frame bounds at the frames that were
     /// actually persisted.
     ///
@@ -942,6 +978,7 @@ impl DuckDb {
         warnings: Vec<String>,
     ) -> AppResult<ProviderImportDiagnostics> {
         self.with_conn_mut(|conn| {
+            reject_repeated_player(conn, project_id, dataset_id)?;
             let player_rows: i64 = conn
                 .query_row(
                     "SELECT COUNT(*) FROM provider_tracking_frames

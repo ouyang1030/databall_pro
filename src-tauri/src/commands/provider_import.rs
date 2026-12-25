@@ -341,6 +341,7 @@ fn import_provider_bundle_blocking(
             Ok(())
         })?;
         cancellation.check(&dataset_id)?;
+        project_db.assert_unique_player_rows(&project.id, &dataset_id)?;
         // Canonical frame ids only exist once the tracking stream has run, so
         // the declared period bounds are reconciled against the persisted frames
         // before quality and synchronization read them.
@@ -1892,6 +1893,65 @@ mod tests {
                 .collect();
             assert_eq!(dirs, vec![first.clone()]);
         }
+    }
+
+    /// A tracking file that lists one player twice in a frame is refused before
+    /// quality or synchronization count that player twice, and the project
+    /// keeps the data it had.
+    #[test]
+    fn a_source_with_a_player_twice_in_one_frame_leaves_the_active_dataset() {
+        let source = tempdir().unwrap();
+        write_passing_drill_bundle(source.path());
+        let project = tempdir().unwrap();
+        let project_dir = project.path().canonicalize().unwrap();
+        let (database, _, _) = import_bundle_into(&project_dir, source.path());
+        let active = database.active_provider_dataset_id("project").unwrap();
+        assert!(active.is_some());
+
+        let tracking = source.path().join("tracking_drill.dat");
+        let text = std::fs::read_to_string(&tracking).unwrap();
+        let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let (frame, rest) = lines[10].split_once(':').unwrap();
+        let (player, _) = rest.split_once(';').unwrap();
+        let frame = frame.to_string();
+        lines[10] = format!("{frame}:{player};{rest}");
+        std::fs::write(&tracking, lines.join("\n")).unwrap();
+
+        let stages = RefCell::new(Vec::new());
+        let error = import_provider_bundle_blocking(
+            &database,
+            &ProviderImportCancellation::default(),
+            &|progress| stages.borrow_mut().push(progress.stage),
+            test_project(&project_dir),
+            vec![source.path().to_string_lossy().into_owned()],
+            Vec::new(),
+            ProviderImportOverrides::default(),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, AppError::Validation(_)), "{error:?}");
+        assert!(
+            error
+                .to_string()
+                .ends_with(&format!("more than once in frame {frame}")),
+            "{error}"
+        );
+        assert!(!stages.borrow().iter().any(|stage| stage == "synchronize"));
+        assert_eq!(
+            database.active_provider_dataset_id("project").unwrap(),
+            active
+        );
+        let staged: i64 = database
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM provider_tracking_frames WHERE dataset_id <> ?",
+                    [active.unwrap()],
+                    |row| row.get(0),
+                )
+                .map_err(|error| AppError::Database(error.to_string()))
+            })
+            .unwrap();
+        assert_eq!(staged, 0);
     }
 
     /// The archive is written beside the import, so its error arrives after
