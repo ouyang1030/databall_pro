@@ -406,8 +406,8 @@ pub(crate) fn restore_annotation_at(
             "Annotation belongs to another project".into(),
         ));
     }
-    validate_annotation_tag(&annotation.into())?;
-    // Undo must restore exactly what the window holds, including qualifier order.
+    // Undo must restore exactly what the window holds, including qualifier order
+    // and tags from before `;` was refused in them.
     if normalize_qualifiers(annotation.qualifiers.clone())? != annotation.qualifiers {
         return Err(AppError::Validation("Invalid annotation qualifiers".into()));
     }
@@ -817,12 +817,24 @@ mod retag_tests {
     }
 
     #[test]
+    fn restore_brings_back_a_tag_from_before_the_separator_was_refused() {
+        let conn = database();
+        conn.execute("UPDATE annotations SET label = 'Pass; Shot'", [])
+            .unwrap();
+        let snapshot = super::read_annotation(&conn, "a", "p").unwrap();
+        conn.execute("DELETE FROM annotations", []).unwrap();
+
+        restore_annotation_at(&conn, "p", &snapshot).unwrap();
+
+        let restored = super::read_annotation(&conn, "a", "p").unwrap();
+        assert_eq!(restored.label, "Pass; Shot");
+    }
+
+    #[test]
     fn restore_rejects_invalid_snapshots_and_cannot_move_a_row_between_projects() {
         let conn = database();
         let original = super::read_annotation(&conn, "a", "p").unwrap();
-        let mut snapshot = original.clone();
-        snapshot.label = "Pass; Shot".into();
-        assert!(restore_annotation_at(&conn, "p", &snapshot).is_err());
+        let mut snapshot;
         for text in ["  ", "A|B", "A;B", " Won "] {
             snapshot = original.clone();
             snapshot.qualifiers[0].text = text.into();
