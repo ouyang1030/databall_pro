@@ -199,6 +199,31 @@ describe('usePlayerMatch', () => {
     expect(mocks.load).toHaveBeenCalledTimes(4)
   })
 
+  it('keeps what was read for a clip that was left meanwhile', async () => {
+    let finish!: (value: PlayerMatch) => void
+    mocks.load.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve
+        })
+    )
+    const { result, rerender } = render()
+    expect(result.current.getPlayerMatchAt(0)).toBeNull()
+    // Nothing asks for the match of the other clip, which has no plates.
+    rerender({
+      ...options,
+      clip: {
+        name: 'Goal_100000_112000_aaaaaaaa.mp4',
+        path: '/project/clips/Goal_100000_112000_aaaaaaaa.mp4',
+      },
+    })
+    await settle(() => finish(match))
+
+    rerender(options)
+    expect(result.current.getPlayerMatchAt(0)).toBe(match)
+    expect(mocks.load).toHaveBeenCalledTimes(1)
+  })
+
   it('reads again after a new calibration or new boxes', async () => {
     const { result } = render()
     await settle(() => result.current.preparePlayerMatchAt(0))

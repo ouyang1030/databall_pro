@@ -147,8 +147,9 @@ export function usePlayerMatch({
       })
       const read: Stretch = { result: null, reading }
       void reading.then(result => {
-        if (latest.current.key !== wanted) return
+        // Also for a clip left meanwhile, which finds it there when it is back.
         read.result = result
+        if (latest.current.key !== wanted) return
         setRevision(count => count + 1)
       })
       stretch = read
