@@ -80,7 +80,7 @@ When to use which is in [ffmpeg-runtime.md](./ffmpeg-runtime.md#ending-ffmpeg).
 ## Building
 
 ```bash
-npm run tauri:dev               # Rust without optimization, except DuckDB
+npm run tauri:dev               # Rust without optimization, except DuckDB and import
 npm run tauri dev -- --release  # when the models should run at full speed
 npm run tauri:build
 ```

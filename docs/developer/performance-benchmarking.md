@@ -13,8 +13,9 @@ render most. It costs nothing while it is off.
    players, and the rates of tracking and video.
 5. Repeat exactly the same after your change.
 
-Rust runs without optimization in `tauri:dev`, except DuckDB. This display measures only the
-frontend; for times in Rust, use `npm run tauri dev -- --release`.
+Rust runs without optimization in `tauri:dev`, except DuckDB and the libraries an import uses
+(`[profile.dev.package]` in `src-tauri/Cargo.toml`). This display measures only the frontend; for
+times in Rust, use `npm run tauri dev -- --release`.
 
 ## Read the numbers
 

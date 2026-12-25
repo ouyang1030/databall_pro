@@ -97,9 +97,24 @@ lto = "thin"             # Thin LTO: good optimization, compatible with C++ deps
 opt-level = "s"          # Optimize for size without breaking C++ code (z is too aggressive for DuckDB)
 strip = "symbols"        # Strip debug symbols
 
-# Without optimization, DuckDB takes 7 to 10 times as long for the analyses.
-[profile.dev.package.libduckdb-sys]
-opt-level = 3
+# Without optimization, DuckDB takes 7 to 10 times as long for the analyses, and
+# importing one match's provider data takes over a minute. The others are what
+# an import spends the rest of its time in: handing rows to DuckDB, hashing and
+# zipping the source files, reading JSON and writing the CSV files.
+[profile.dev.package]
+libduckdb-sys = { opt-level = 3 }
+duckdb = { opt-level = 3 }
+arrow-array = { opt-level = 3 }
+arrow-buffer = { opt-level = 3 }
+arrow-data = { opt-level = 3 }
+crc32fast = { opt-level = 3 }
+csv = { opt-level = 3 }
+csv-core = { opt-level = 3 }
+flate2 = { opt-level = 3 }
+memchr = { opt-level = 3 }
+serde_json = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+zlib-rs = { opt-level = 3 }
 
 [dev-dependencies]
 tempfile = "3.24.0"
