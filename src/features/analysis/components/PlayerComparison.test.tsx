@@ -388,6 +388,28 @@ describe('two players', () => {
     expect(radio('Compare periods')).toBeEnabled()
   })
 
+  it('only name their period where there is no other', async () => {
+    useTrackingStore.setState(s => ({
+      providerAnalysis: { ...s.providerAnalysis!, periodStarts: [] },
+    }))
+    const { user } = await openDialog()
+    await comparePlayer(user, /Wu Chen/)
+    expect(screen.getByText('Full Match')).toBeVisible()
+    expect(screen.queryByRole('button', { name: FIRST })).toBeNull()
+
+    // Annotations that are gone again leave a way back to the full match.
+    act(() =>
+      useAnnotationStore.setState({
+        annotations: [annotate('home', 'Build', [100, 200])],
+      })
+    )
+    await chooseOption(user, FIRST, 'Build')
+    act(() => useAnnotationStore.setState({ annotations: [] }))
+    await chooseOption(user, FIRST, 'No restriction')
+    expect(screen.getByText('Full Match')).toBeVisible()
+    expect(screen.queryByRole('button', { name: FIRST })).toBeNull()
+  })
+
   it('are not told apart by an ID that both teams have', async () => {
     useTrackingStore.setState({
       trackedPlayers: [
@@ -687,6 +709,33 @@ describe('one player', () => {
     )
     await user.click(second())
     expect(screen.queryByRole('group', { name: 'Period' })).toBeNull()
+  })
+
+  it('is named above again once there is nothing left to compare', async () => {
+    useTrackingStore.setState(s => ({
+      providerAnalysis: { ...s.providerAnalysis!, periodStarts: [] },
+    }))
+    useAnnotationStore.setState({
+      annotations: [annotate('home', 'Build', [100, 200])],
+    })
+    const { user } = await openDialog()
+    const named = () => screen.queryByRole('combobox', { name: 'Player' })
+    expect(named()).toHaveDisplayValue('7 Lin Yuan')
+    await user.click(radio('Compare periods'))
+    expect(named()).toBeNull()
+
+    act(() => useAnnotationStore.setState({ annotations: [] }))
+    expect(radio('Single')).toBeChecked()
+    expect(named()).toHaveDisplayValue('7 Lin Yuan')
+    // Another player starts alone, also when there is something again.
+    await user.selectOptions(named()!, '2 Wu Chen')
+    act(() =>
+      useAnnotationStore.setState({
+        annotations: [annotate('home', 'Build', [100, 200])],
+      })
+    )
+    expect(radio('Single')).toBeChecked()
+    expect(named()).toHaveDisplayValue('2 Wu Chen')
   })
 
   it('has no annotations to choose without the video’s clock', async () => {

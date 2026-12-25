@@ -1,4 +1,5 @@
 import { useRef, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
   Activity,
@@ -127,7 +128,6 @@ export function PhysicalMetricsDialog({
 }: PhysicalMetricsDialogProps) {
   const { t } = useTranslation()
   const hasData = useTrackingStore(state => state.hasData)
-  const analysis = useTrackingStore(state => state.providerAnalysis)
   const players = usePlayers()
   const version = useDatasetVersion()
   const [selected, setSelected] = useState<string | null>(null)
@@ -144,7 +144,7 @@ export function PhysicalMetricsDialog({
   }
   // A player the active dataset does not hold falls back to the summary.
   const player = players.find(p => p.key === selected)
-  const isCompared = comparison.kind !== null
+  const [heading, setHeading] = useState<HTMLElement | null>(null)
   const change = (next: boolean) => {
     if (!next) show(null)
     onOpenChange(next)
@@ -180,19 +180,7 @@ export function PhysicalMetricsDialog({
                   </>
                 )}
               </DialogTitle>
-              {/* A comparison names its players itself. */}
-              {player && !isCompared && (
-                <div className="flex min-w-0 items-center gap-2 text-sm">
-                  <span className="text-muted-foreground">
-                    {playerTeam(player, analysis, t)}
-                  </span>
-                  <PlayerSelect
-                    players={players}
-                    value={player}
-                    onChange={setSelected}
-                  />
-                </div>
-              )}
+              <div ref={setHeading} className="contents" />
             </div>
           </DialogHeader>
         }
@@ -202,6 +190,7 @@ export function PhysicalMetricsDialog({
             key={version}
             player={player}
             players={players}
+            heading={heading}
             comparison={comparison}
             onComparison={(next, key) => {
               setSelected(key)
@@ -233,6 +222,7 @@ export function PhysicalMetricsDialog({
 function Metrics({
   player,
   players,
+  heading,
   comparison,
   onComparison,
   onPlayer,
@@ -240,6 +230,8 @@ function Metrics({
 }: {
   player: Player | undefined
   players: Player[]
+  /** Where the dialog's title has room for the player. */
+  heading: HTMLElement | null
   comparison: ComparisonState
   onComparison: (next: ComparisonState, player: string) => void
   onPlayer: (player: PlayerPhysicalMetrics) => void
@@ -341,6 +333,23 @@ function Metrics({
 
   return (
     <div className="grid min-w-0 gap-4">
+      {/* A comparison names its players itself. */}
+      {heading &&
+        player &&
+        !compared.kind &&
+        createPortal(
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            <span className="text-muted-foreground">
+              {playerTeam(player, analysis, t)}
+            </span>
+            <PlayerSelect
+              players={players}
+              value={player}
+              onChange={key => onComparison({ ...comparison, kind: null }, key)}
+            />
+          </div>,
+          heading
+        )}
       <PlayerBar comparison={compared} isUnmapped={!isMapped} />
       {player ? (
         <PlayerAnalysisPanel

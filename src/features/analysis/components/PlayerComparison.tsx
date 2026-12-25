@@ -246,10 +246,14 @@ function PeriodPicker({
     </CommandItem>
   )
   const filterText = periodText({ time: 'all', only: 'filter' }, live, t)
+  const text = periodText(period, live, t)
+  // Annotations that are gone since they were chosen can still be left.
+  const hasList = codes.length > 0 || hasFilter || !!period.only
+  if (!shared.options.times && !hasList) return <span>{text}</span>
   return (
     <Picker
       label={label}
-      text={periodText(period, live, t)}
+      text={text}
       open={open}
       onOpenChange={handleOpenChange}
     >
@@ -272,7 +276,7 @@ function PeriodPicker({
           ))}
         </div>
       )}
-      {(codes.length > 0 || hasFilter) && (
+      {hasList && (
         <Command
           label={t('timeline.filter.codes')}
           shouldFilter={false}
