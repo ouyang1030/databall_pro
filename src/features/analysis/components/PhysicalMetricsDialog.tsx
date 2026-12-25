@@ -264,7 +264,8 @@ function Metrics({
   })
   const scrollRef = useRef(0)
 
-  const answer = usePhysicalMetrics(scope)
+  // One player's analysis would wait behind the query for all.
+  const answer = usePhysicalMetrics(scope, !player)
   const isWhole =
     !filter.team && !scope.live.annotated && (filter.time ?? 'all') === 'all'
   const distances = useTeamDistances(
@@ -576,7 +577,7 @@ function ZoneDistances({ rows }: { rows: PlayerPhysicalMetrics[] }) {
           <Tooltip {...TOOLTIP} />
           <Legend
             verticalAlign="top"
-            wrapperStyle={{ fontSize: 11 }}
+            wrapperStyle={{ fontSize: 11, paddingBottom: 16 }}
             // From slow to fast, not by name.
             itemSorter={null}
           />

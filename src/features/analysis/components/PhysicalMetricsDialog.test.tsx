@@ -41,7 +41,9 @@ vi.mock('recharts', () => {
     YAxis: Nothing,
     CartesianGrid: Nothing,
     Tooltip: Nothing,
-    Legend: Nothing,
+    Legend: ({ wrapperStyle }: { wrapperStyle?: React.CSSProperties }) => (
+      <div data-testid="legend" style={wrapperStyle} />
+    ),
   }
 })
 
@@ -308,6 +310,7 @@ describe('the other pages', () => {
     expect(screen.getByTestId('bar-chart')).toHaveTextContent(
       'Walk 0–7 km/h' + 'Jog 7–14 km/h'
     )
+    expect(screen.getByTestId('legend')).toHaveStyle({ paddingBottom: '16px' })
   })
 
   it('loads the distance difference when wanted, for both teams and all the match', async () => {
@@ -369,6 +372,36 @@ describe('one player', () => {
     await user.click(screen.getByRole('button', { name: /Physical Metrics/ }))
     expect(names()).toEqual(['Ana', 'Eve'])
     expect(screen.getByRole('table').parentElement!.scrollTop).toBe(40)
+  })
+
+  it('leaves the table’s query until the table is shown again', async () => {
+    useTrackingStore.setState({
+      extent: { startTimestamp: 0, endTimestamp: 6300, frameCount: 157500 },
+    })
+    const analyzed = analyze()
+    const user = open()
+    const back = () =>
+      user.click(screen.getByRole('button', { name: /Physical Metrics/ }))
+    await user.click(await screen.findByRole('button', { name: 'Ana' }))
+    await back()
+    expect(names()).toEqual(['Eve', 'Ana'])
+    expect(commands.computePhysicalMetrics).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: 'Ana' }))
+    await screen.findByRole('alert')
+    const asked = analyzed.mock.calls.length
+    setFilter({ time: 'sh' })
+    await vi.waitFor(() =>
+      expect(analyzed.mock.calls.length).toBeGreaterThan(asked)
+    )
+    expect(commands.computePhysicalMetrics).toHaveBeenCalledTimes(1)
+    await back()
+    await screen.findByRole('table')
+    expect(commands.computePhysicalMetrics).toHaveBeenCalledTimes(2)
+    expect(commands.computePhysicalMetrics).toHaveBeenLastCalledWith(
+      mockProject.id,
+      [[3600000, expect.any(Number)]]
+    )
   })
 
   it('offers the filter’s team, and the player shown', async () => {

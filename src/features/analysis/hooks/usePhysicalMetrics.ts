@@ -20,8 +20,11 @@ interface Part {
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-/** Every player's metrics in the chosen time. */
-export function usePhysicalMetrics({ project, live }: PlayerScopeState) {
+/** Every player's metrics in the chosen time, loaded once they are wanted. */
+export function usePhysicalMetrics(
+  { project, live }: PlayerScopeState,
+  isWanted: boolean
+) {
   const annotations = useAnnotationStore(s => s.annotations).filter(
     a => a.projectId === project
   )
@@ -47,9 +50,10 @@ export function usePhysicalMetrics({ project, live }: PlayerScopeState) {
         .map(side => ({ side, ranges: rangesOf(side) }))
     : [{ ranges: rangesOf(null) }]
   const key = JSON.stringify(parts)
+  const isMissing = isWanted && answer?.key !== key
 
   useEffect(() => {
-    if (!project) return
+    if (!project || !isMissing) return
     let active = true
     const load = async ({ side, ranges }: Part) => {
       if (ranges?.length === 0) return []
@@ -69,7 +73,7 @@ export function usePhysicalMetrics({ project, live }: PlayerScopeState) {
     return () => {
       active = false
     }
-  }, [key, project])
+  }, [key, project, isMissing])
 
   return answer?.key === key ? answer : undefined
 }
