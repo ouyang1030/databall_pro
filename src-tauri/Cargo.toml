@@ -97,6 +97,10 @@ lto = "thin"             # Thin LTO: good optimization, compatible with C++ deps
 opt-level = "s"          # Optimize for size without breaking C++ code (z is too aggressive for DuckDB)
 strip = "symbols"        # Strip debug symbols
 
+# Without optimization, DuckDB takes 7 to 10 times as long for the analyses.
+[profile.dev.package.libduckdb-sys]
+opt-level = 3
+
 [dev-dependencies]
 tempfile = "3.24.0"
 
