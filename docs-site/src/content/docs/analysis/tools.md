@@ -137,12 +137,17 @@ The two buttons above the map copy the picture or save it as a PNG file.
 
 ## Compare periods or players
 
-With a player open in Physical Metrics or Player Heatmap:
+With a player open in Physical Metrics or Player Heatmap, choose at the top right:
 
-- **Compare periods** sets two times, or two kinds of annotation, of that player side
-  by side. The second one also becomes the timeline's filter.
-- **Compare players** sets a second player beside the first, under the same filter.
-  Players of different teams each count in their own team's annotations.
+- **Compare periods** shows the same player in two periods. It begins with the two
+  halves.
+- **Compare players** shows two players in the same period. They may be of either
+  team; each counts in their own team's annotations.
+- **Single** returns to one player.
+
+Click a name or a period above the result to change it. A period is a time, such as
+the first half or 15′ – 30′, an annotation such as Build-up, or both. The timeline's
+filter stays as it is.
 
 The last column is the second side minus the first. For example, Lin Yuan covers
 4,600 m in 40 minutes and Wu Chen 3,600 m in 30: Wu Chen runs 1,000 m less in total,
@@ -150,8 +155,7 @@ but 5 m more per valid minute.
 
 A dash stands where one side cannot be measured, with the reason. Two heatmaps show
 no difference if the data does not give the attacking direction. Click a time or a
-count to watch its clips, and **Use as baseline…** to put the second side first. **End
-comparison** returns to the first player and keeps the filter.
+count to watch its clips.
 
 ## Reliability Analysis
 

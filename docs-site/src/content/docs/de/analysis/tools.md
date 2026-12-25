@@ -140,12 +140,17 @@ Die beiden Schaltflächen über der Karte kopieren das Bild oder speichern es al
 
 ## Zeiträume oder Spieler vergleichen
 
-Mit einem geöffneten Spieler unter Physische Metriken oder Spieler-Heatmap:
+Wähle bei einem geöffneten Spieler unter Physische Metriken oder Spieler-Heatmap oben rechts:
 
-- **Zeiträume vergleichen** stellt zwei Zeiten oder zwei Arten von Annotationen dieses Spielers
-  nebeneinander. Die zweite wird auch zum Filter der Zeitleiste.
-- **Spieler vergleichen** stellt einen zweiten Spieler daneben, mit demselben Filter. Spieler
-  verschiedener Teams zählen jeweils in den Annotationen ihres eigenen Teams.
+- **Zeiträume vergleichen** zeigt denselben Spieler in zwei Zeiträumen, zuerst in den beiden
+  Halbzeiten.
+- **Spieler vergleichen** zeigt zwei Spieler im selben Zeitraum. Sie können aus beiden Teams
+  kommen und zählen jeweils in den Annotationen ihres eigenen Teams.
+- **Einzeln** führt zu einem Spieler zurück.
+
+Ein Klick auf einen Namen oder Zeitraum über dem Ergebnis ändert ihn. Ein Zeitraum ist eine
+Spielzeit wie die erste Halbzeit oder 15′ – 30′, eine Annotation wie Build-up oder beides. Der
+Filter der Zeitleiste bleibt, wie er ist.
 
 Die letzte Spalte ist die zweite Seite minus die erste. Beispiel: Lin Yuan läuft 4.600 m in 40
 Minuten, Wu Chen 3.600 m in 30. Wu Chen läuft insgesamt 1.000 m weniger, aber 5 m mehr pro
@@ -153,8 +158,7 @@ gültiger Minute.
 
 Lässt sich eine Seite nicht messen, steht dort ein Strich mit dem Grund. Zwei Heatmaps zeigen
 keine Differenz, wenn die Daten die Angriffsrichtung nicht nennen. Ein Klick auf eine Zeit oder
-Anzahl spielt die Clips ab; **Als Bezug verwenden…** macht die zweite Seite zur ersten.
-**Vergleich beenden** führt zum ersten Spieler zurück und behält den Filter.
+Anzahl spielt die Clips ab.
 
 ## Reliabilitätsanalyse
 

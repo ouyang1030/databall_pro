@@ -49,8 +49,7 @@ import {
 } from '../utils/playerComparison'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
-import { CompareActions } from './PlayerComparison'
-import { ScopeBar } from './ScopeBar'
+import { PlayerBar } from './PlayerComparison'
 import { TeamDistances } from './TeamDistances'
 
 /** The five speed zones, slowest first: the columns and the stacked bars. */
@@ -145,6 +144,7 @@ export function PhysicalMetricsDialog({
   }
   // A player the active dataset does not hold falls back to the summary.
   const player = players.find(p => p.key === selected)
+  const isCompared = comparison.kind !== null
   const change = (next: boolean) => {
     if (!next) show(null)
     onOpenChange(next)
@@ -180,20 +180,17 @@ export function PhysicalMetricsDialog({
                   </>
                 )}
               </DialogTitle>
-              {player && (
+              {/* A comparison names its players itself. */}
+              {player && !isCompared && (
                 <div className="flex min-w-0 items-center gap-2 text-sm">
                   <span className="text-muted-foreground">
                     {playerTeam(player, analysis, t)}
                   </span>
-                  {comparison.active ? (
-                    <span className="font-medium">{numberedName(player)}</span>
-                  ) : (
-                    <PlayerSelect
-                      players={players}
-                      value={player}
-                      onChange={show}
-                    />
-                  )}
+                  <PlayerSelect
+                    players={players}
+                    value={player}
+                    onChange={setSelected}
+                  />
                 </div>
               )}
             </div>
@@ -206,7 +203,10 @@ export function PhysicalMetricsDialog({
             player={player}
             players={players}
             comparison={comparison}
-            onComparison={setComparison}
+            onComparison={(next, key) => {
+              setSelected(key)
+              setComparison(next)
+            }}
             // The list has a team by its side, or by its ID without a roster.
             onPlayer={({ playerId, teamId, side }) =>
               show(
@@ -241,7 +241,7 @@ function Metrics({
   player: Player | undefined
   players: Player[]
   comparison: ComparisonState
-  onComparison: (next: ComparisonState) => void
+  onComparison: (next: ComparisonState, player: string) => void
   onPlayer: (player: PlayerPhysicalMetrics) => void
   onJump: () => void
 }) {
@@ -340,18 +340,9 @@ function Metrics({
 
   return (
     <div className="grid min-w-0 gap-4">
-      <ScopeBar
-        shared={scope.shared}
-        range={compared.range}
-        isUnmapped={!isMapped}
-        panel={compared.panel('filter')}
-        isExplicit={!!compared.kind}
-        hint={compared.hint}
-        actions={player && <CompareActions comparison={compared} />}
-      />
+      <PlayerBar comparison={compared} isUnmapped={!isMapped} />
       {player ? (
         <PlayerAnalysisPanel
-          key={player.key}
           player={player}
           comparison={compared}
           onJump={onJump}

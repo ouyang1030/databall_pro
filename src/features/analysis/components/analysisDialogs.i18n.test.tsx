@@ -145,23 +145,21 @@ it.each(availableLanguages)(
       if (Dialog === PhysicalMetricsDialog)
         await user.click(screen.getByRole('button', { name: 'Ana' }))
 
-      await press('button', 'analysis.compare.players')
+      await press('radio', 'analysis.compare.players')
       expectStrings()
       await user.click(screen.getByRole('option', { name: /Bea/ }))
       await act(async () => {})
       expectStrings()
 
-      await press('button', 'analysis.compare.periods')
-      expect(screen.getByRole('menu')).toHaveAttribute('dir', i18n.dir())
-      expectStrings()
-      await press('menuitem', 'analysis.compare.halves')
+      await press('radio', 'analysis.compare.periods')
       await act(async () => {})
       expectStrings()
       await press('button', 'analysis.compare.with')
-      expectStrings()
-      await user.keyboard('{Escape}')
-      // With the common conditions first.
-      await press('button', 'analysis.compare.players')
+      expect(
+        screen.getByRole('option', {
+          name: startsWith('analysis.compare.unlimited'),
+        })
+      ).toBeVisible()
       expectStrings()
       cleanup()
     }

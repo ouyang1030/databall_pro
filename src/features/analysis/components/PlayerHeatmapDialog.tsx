@@ -41,16 +41,11 @@ import {
   HEATMAP_SIZE,
   heatmapScale,
 } from '../utils/heatmapCanvas'
-import {
-  numberedName,
-  playerTeam,
-  type Player,
-} from '../utils/playerComparison'
+import type { Player } from '../utils/playerComparison'
 import { playerRanges } from '../utils/playerScopes'
 import { providerTeamLabel } from '../utils/providerLabels'
-import { CompareActions } from './PlayerComparison'
-import { ScopeBar } from './ScopeBar'
-import { SpatialMaps, type Areas } from './SpatialMaps'
+import { PlayerBar } from './PlayerComparison'
+import { SpatialMaps, type Areas, type MapMode } from './SpatialMaps'
 
 /** How long the slider must rest before the maps are drawn anew. */
 const SMOOTHING_DEBOUNCE_MS = 80
@@ -96,7 +91,6 @@ export function PlayerHeatmapDialog({
 
 function Heatmaps({ onJump }: { onJump: () => void }) {
   const { t } = useTranslation()
-  const analysis = useTrackingStore(state => state.providerAnalysis)
   const scope = usePlayerScope()
   const isMapped = !!useDataClock().toVideo
   const players = usePlayers()
@@ -107,6 +101,7 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
   // after the end, until listed again or another one is chosen.
   const [isKept, setIsKept] = useState(false)
   const [areas, setAreas] = useState<Areas | null>(null)
+  const [mode, setMode] = useState<MapMode>('both')
   const [bandwidth, setBandwidth] = useState(3)
   // A drag emits a value a pointer move, more than a redraw should follow.
   const [drawnBandwidth, setDrawnBandwidth] = useState(3)
@@ -121,7 +116,7 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
   const { team } = scope.live.filter
   const listed = players.filter(p => !team || p.side === team)
   const isListed = listed.some(p => p.key === selected)
-  if (isKept && comparison === NOT_COMPARED && isListed) setIsKept(false)
+  if (isKept && !comparison.kind && isListed) setIsKept(false)
   const player =
     (isKept ? players : listed).find(p => p.key === selected) ?? listed[0]
   const compared = usePlayerComparison(
@@ -129,15 +124,14 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
     player,
     players,
     comparison,
-    next => {
+    (next, key) => {
       setComparison(next)
-      setSelected(player?.key)
+      setSelected(key)
       setIsKept(true)
     }
   )
-  const frames = compared.panel('frames')
   // Compared by the time in an area, from the heatmap too.
-  const isArea = view === 'area' || !!compared.sides || frames.forceOpen
+  const isArea = view === 'area' || !!compared.sides
 
   const smoothing = (
     <label className="flex items-center gap-2 whitespace-nowrap">
@@ -157,17 +151,7 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
 
   return (
     <div className="grid min-w-0 gap-4 text-xs">
-      <ScopeBar
-        shared={scope.shared}
-        range={compared.range}
-        isUnmapped={!isMapped}
-        panel={compared.panel('filter')}
-        isExplicit={!!compared.kind}
-        hint={compared.hint}
-        actions={
-          player && <CompareActions comparison={compared} hasFrames={isArea} />
-        }
-      />
+      <PlayerBar comparison={compared} isUnmapped={!isMapped} />
       {player ? (
         <div
           className={cn(
@@ -182,22 +166,11 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
               onSelect={key => {
                 setSelected(key)
                 setIsKept(false)
-                setComparison(NOT_COMPARED)
               }}
             />
           )}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-3">
-            {compared.sides ? (
-              // Two players head their own sides.
-              compared.kind === 'periods' && (
-                <p className="basis-full text-sm">
-                  <span className="text-muted-foreground">
-                    {playerTeam(player, analysis, t)}
-                  </span>{' '}
-                  <span className="font-medium">{numberedName(player)}</span>
-                </p>
-              )
-            ) : (
+            {!compared.sides && (
               <Segments
                 name="heatmap-view"
                 label={t('analysis.view')}
@@ -216,6 +189,8 @@ function Heatmaps({ onJump }: { onJump: () => void }) {
                 comparison={compared}
                 areas={areas}
                 onAreas={setAreas}
+                mode={mode}
+                onMode={setMode}
                 bandwidth={drawnBandwidth}
                 smoothing={smoothing}
                 onJump={onJump}

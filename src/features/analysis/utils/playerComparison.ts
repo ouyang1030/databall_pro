@@ -5,6 +5,10 @@ import {
 } from '@/features/annotation/utils/annotationTeam'
 import { filterParts, sourceName } from '@/features/timeline/utils/filterText'
 import { timeLabel, type TimeScope } from '@/features/timeline/utils/matchTime'
+import {
+  NO_FILTER,
+  type CodeChoice,
+} from '@/features/timeline/utils/timelineFilter'
 import type {
   ProviderAnalysisData,
   TeamSide,
@@ -13,12 +17,12 @@ import type {
 import type { PlayerConditions } from './playerScopes'
 import { providerPlayerLabel, providerTeamLabel } from './providerLabels'
 
-/** Either way there are two sides, the second minus the first. */
-export type Comparison =
-  /** One player in these conditions, as they were, and in the live ones. */
-  | { kind: 'periods'; first: PlayerConditions }
-  /** The player shown and this one, by key, in the live conditions. */
-  | { kind: 'players'; peer: string }
+/** What counts on one side of a comparison: a time of the match and in it the
+ *  annotations of one code, those of the project's filter, or all of it. */
+export interface Period {
+  time: TimeScope
+  only: CodeChoice | 'filter' | null
+}
 
 export interface Player {
   /** Team and player: a number, a name or an ID alone may occur twice. */
@@ -128,7 +132,20 @@ export function difference(
     : null
 }
 
-function timeText(time: TimeScope = 'all', t: TFunction) {
+/** Two sides with another value in one place. They stay two: the value of the
+ *  other side makes them change places. */
+export function replaced<T>(
+  [a, b]: [T, T],
+  at: 0 | 1,
+  value: T,
+  isSame: (x: T, y: T) => boolean = Object.is
+): [T, T] {
+  return at === 0
+    ? [value, isSame(value, b) ? a : b]
+    : [isSame(value, a) ? b : a, value]
+}
+
+export function timeText(time: TimeScope = 'all', t: TFunction) {
   if (time === 'fh') return t('analysis.compare.firstHalf')
   if (time === 'sh') return t('analysis.compare.secondHalf')
   return timeLabel(time, t)
@@ -221,8 +238,89 @@ export function compareConditions(
     .filter(part => part !== 'sources' || (first.annotated && second.annotated))
   const nameOf = (of: typeof a) =>
     apart
+      // Beside annotations the full match goes without saying.
+      .filter(part => part !== 'time' || of.time.key !== 'all' || !of.tags.text)
       .map(part => of[part].text)
       .filter(Boolean)
       .join(', ') || of.time.text
   return { isSame: apart.length === 0, names: [nameOf(a), nameOf(b)] }
+}
+
+/** What the project's filter counts. */
+export function livePeriod({ filter, annotated }: PlayerConditions): Period {
+  const { time = 'all', codes, qualifiers, hasNotes, openEnded } = filter
+  const [code, ...more] = codes
+  const isCode =
+    code && !more.length && !qualifiers.length && !hasNotes && !openEnded
+  return { time, only: !annotated ? null : isCode ? code : 'filter' }
+}
+
+/** A side names its own player, so the filter's team does not count. */
+export function periodConditions(
+  { time, only }: Period,
+  live: PlayerConditions
+): PlayerConditions {
+  const code = only === 'filter' ? null : only
+  const isFilter = only === 'filter' && live.annotated
+  return {
+    filter: {
+      ...(isFilter ? live.filter : NO_FILTER),
+      ...(code && { codes: [code] }),
+      time,
+      team: undefined,
+    },
+    sources: code ? [code.source] : live.sources,
+    annotated: isFilter || !!code,
+    crop: live.crop,
+  }
+}
+
+/** A period in words. Beside annotations the full match goes without saying. */
+export function periodText(
+  period: Period,
+  live: PlayerConditions,
+  t: TFunction
+): string {
+  const conditions = periodConditions(period, live)
+  const { time, tags } = conditionParts(conditions, null, null, t)
+  return [(period.time !== 'all' || !tags.text) && time.text, tags.text]
+    .filter(Boolean)
+    .join(', ')
+}
+
+export const isSamePeriod = (
+  a: Period,
+  b: Period,
+  live: PlayerConditions,
+  t: TFunction
+) =>
+  compareConditions(
+    periodConditions(a, live),
+    periodConditions(b, live),
+    null,
+    null,
+    t
+  ).isSame
+
+/** The two periods compared until others are chosen: the halves, or a part
+ *  beside the full match. Null where the data and the annotations have none. */
+export function usualPeriods(
+  live: Period,
+  hasHalves: boolean,
+  codes: CodeChoice[]
+): [Period, Period] | null {
+  const { time, only } = live
+  if (hasHalves && ['all', 'fh', 'sh'].includes(time))
+    return [
+      { time: 'fh', only },
+      { time: 'sh', only },
+    ]
+  if (hasHalves) return [live, { time: 'all', only }]
+  const part = only ?? codes[0]
+  return part
+    ? [
+        { time: 'all', only: part },
+        { time: 'all', only: null },
+      ]
+    : null
 }

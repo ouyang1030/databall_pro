@@ -963,16 +963,20 @@ last row or qualifier returns to the whole match with a notice, and choosing
 another does not narrow the range by itself.
 
 Both player views compare through `usePlayerComparison`, whose state the dialog
-holds and drops with the player, the dataset or itself. The second side is always
-the live one, so there is no second copy of the project filter:
+holds and drops with the dataset or itself. `PlayerBar` shows the project's filter
+for a single player, and in its place everything that is compared:
 
-- **Compare periods** keeps the conditions of the first side, not their result,
-  so edits and sync changes recompute both. The halves shortcut keeps them with
-  the first half and sets the project time to the second. Annotations chosen
-  while they do not limit the time wait as `next`, and a comparison already shown
-  stays until they do.
-- **Compare players** keeps only the second player's team and ID. Both have the
-  live conditions, each with the annotations of the own team and those without.
+- **Compare periods** sets one player in two periods, **Compare players** two
+  players in one. A `Period` is a time, the annotations of one code, or both.
+- A comparison never writes into the project's filter. It begins with it
+  (`livePeriod`, `usualPeriods`): the halves, or the filter's own time or
+  annotations beside the full match. `only: 'filter'` stands for annotations that
+  one code cannot say. The filter's team does not count, as each side names its
+  player; the video crop limits both sides.
+- The two sides are never the same (`replaced`): choosing what the other side has
+  makes them change places.
+- The state keeps conditions, not results, so edits and sync changes recompute
+  both sides. What was not chosen yet follows the filter.
 
 One player's two sides are one `analyzePlayer` request, two players' are one each,
 compared only when both answers carry the same `datasetId`. A query goes by player

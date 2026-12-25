@@ -43,6 +43,8 @@ export interface Areas {
   boxes: Box[]
 }
 
+export type MapMode = 'both' | 'difference'
+
 /** The channel that holds most of a position map, whose rows go from the left. */
 function fullestChannel(grid: number[]): number | undefined {
   const { width, height } = HEATMAP_GRID
@@ -186,7 +188,6 @@ function ExactRange({
   boxes,
   crop,
   isMapped,
-  panel,
   onBoxes,
   onCrop,
 }: {
@@ -194,14 +195,10 @@ function ExactRange({
   boxes: Box[] | null
   crop: [number, number] | null
   isMapped: boolean
-  /** Something else opens it too. */
-  panel: ReturnType<PlayerComparison['panel']>
   onBoxes: (boxes: Box[]) => void
   onCrop: (crop: [number, number] | null) => void
 }) {
   const { t } = useTranslation()
-  const [isOpened, setIsOpened] = useState(false)
-  const firstFrame = useRef<HTMLInputElement>(null)
   /** The changed line starts anew, and would take the focus with it. */
   const apply = (event: SyntheticEvent<HTMLElement>, change: () => void) => {
     const content = event.currentTarget.closest<HTMLElement>('[role="dialog"]')
@@ -215,17 +212,6 @@ function ExactRange({
       text={
         crop ? `${t('analysis.player.frames')} ${crop.join('–')}` : undefined
       }
-      open={isOpened || panel.forceOpen}
-      onOpenChange={next => {
-        setIsOpened(next)
-        if (!next) panel.onClose()
-      }}
-      onOpenAutoFocus={event => {
-        if (!panel.forceOpen) return
-        event.preventDefault()
-        firstFrame.current?.focus()
-      }}
-      onCloseAutoFocus={panel.onCloseAutoFocus}
     >
       {boxes && (
         <div className="space-y-1">
@@ -303,7 +289,6 @@ function ExactRange({
               type="number"
               min={0}
               name={key}
-              ref={i ? undefined : firstFrame}
               aria-label={`${t('analysis.player.frames')} ${i + 1}`}
               className={cn(input, 'w-20')}
               defaultValue={crop?.[i]}
@@ -340,6 +325,8 @@ export function SpatialMaps({
   comparison,
   areas,
   onAreas,
+  mode,
+  onMode,
   bandwidth,
   smoothing,
   onJump,
@@ -349,13 +336,15 @@ export function SpatialMaps({
   /** Until the user chooses, the channel where the player is most. */
   areas: Areas | null
   onAreas: (areas: Areas) => void
+  /** How two sides are shown, also of the next player. */
+  mode: MapMode
+  onMode: (mode: MapMode) => void
   bandwidth: number
   smoothing: ReactNode
   onJump: () => void
 }) {
   const { t, i18n } = useTranslation()
   const { scope, sides: compared } = comparison
-  const [mode, setMode] = useState<'both' | 'difference'>('both')
   const [reviewing, setReviewing] = useState<{
     key: string | null
     i: 0 | 1
@@ -441,7 +430,6 @@ export function SpatialMaps({
           boxes={isAligned ? boxes : null}
           crop={scope.live.crop}
           isMapped={!!clock.toVideo}
-          panel={comparison.panel('frames')}
           onBoxes={next => onAreas({ channels, boxes: next })}
           onCrop={scope.setCrop}
         />
@@ -698,10 +686,8 @@ export function SpatialMaps({
   const table = (
     <table className="tabular-nums [&_tbody>tr>*]:align-top [&_td]:py-0.5 [&_tr>:empty]:p-0 [&_td]:pe-6 [&_td>button]:-ms-1 [&_tbody_th]:py-0.5 [&_th]:pe-6 [&_th]:text-start">
       <ComparisonHead
-        comparison={comparison}
         sides={compared}
         title={isAligned ? t('analysis.compare.share') : undefined}
-        hasFrames
         notes={compared.map(
           (of, i) =>
             reasons[i] ??
@@ -792,7 +778,7 @@ export function SpatialMaps({
       name="area-mode"
       label={t('analysis.explorer.map')}
       value={mode}
-      onChange={setMode}
+      onChange={onMode}
       options={[
         { value: 'both', label: t('analysis.compare.both') },
         {

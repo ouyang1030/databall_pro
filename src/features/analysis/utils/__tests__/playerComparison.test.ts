@@ -7,10 +7,17 @@ import {
   compareConditions,
   conditionText,
   difference,
+  isSamePeriod,
+  livePeriod,
   matchesPlayer,
   numberedName,
+  periodConditions,
+  periodText,
   playerList,
   playerNames,
+  replaced,
+  usualPeriods,
+  type Period,
   type Player,
 } from '../playerComparison'
 import type { PlayerConditions } from '../playerScopes'
@@ -241,6 +248,106 @@ describe('the conditions', () => {
     ).toBe('Full Match, Side: left, FIFA phases')
     // What is chosen without effect is left out.
     expect(text(conditions({ codes: [press] }))).toBe('Full Match')
+  })
+})
+
+describe('the periods', () => {
+  const press = { source: null, path: ['Press'] }
+  const pass = { source: 'event' as const, path: ['Pass'] }
+  const left = { group: 'Side', text: 'left' }
+  const live = (
+    filter: Partial<PlayerConditions['filter']> = {},
+    annotated = false
+  ): PlayerConditions => ({
+    filter: { ...NO_FILTER, ...filter },
+    sources: [null, 'phase'],
+    annotated,
+    crop: [100, 200],
+  })
+  const whole: Period = { time: 'all', only: null }
+
+  it('begin with what the filter counts', () => {
+    expect(livePeriod(live({ team: 'home' }))).toEqual(whole)
+    // Chosen, but not counted.
+    expect(livePeriod(live({ time: 'fh', codes: [press] }))).toEqual({
+      time: 'fh',
+      only: null,
+    })
+    expect(livePeriod(live({ codes: [press] }, true)).only).toEqual(press)
+    for (const more of [
+      { codes: [press, pass] },
+      { codes: [press], qualifiers: [left] },
+      { codes: [press], hasNotes: true },
+      { qualifiers: [left] },
+    ])
+      expect(livePeriod(live(more, true)).only).toBe('filter')
+  })
+
+  it('count one code, those of the filter, or all of the time', () => {
+    const filtered = live({ team: 'home', time: 'sh', codes: [press] }, true)
+    expect(periodConditions(whole, filtered)).toEqual({
+      filter: { ...NO_FILTER, time: 'all' },
+      sources: [null, 'phase'],
+      annotated: false,
+      crop: [100, 200],
+    })
+    expect(
+      periodConditions({ time: 'fh', only: pass }, filtered)
+    ).toMatchObject({
+      filter: { time: 'fh', codes: [pass] },
+      sources: ['event'],
+      annotated: true,
+    })
+    const own: Period = { time: 'fh', only: 'filter' }
+    const { filter, annotated } = periodConditions(own, filtered)
+    expect(annotated).toBe(true)
+    expect(filter).toMatchObject({ time: 'fh', codes: [press] })
+    // Each side names its player.
+    expect(filter.team).toBeUndefined()
+    // The filter counts no annotations any more.
+    expect(
+      isSamePeriod(own, { time: 'fh', only: null }, live({ codes: [press] }), t)
+    ).toBe(true)
+  })
+
+  it('read as a time, annotations, or both', () => {
+    const text = (period: Period) => periodText(period, live(), t)
+    expect(text(whole)).toBe('Full Match')
+    expect(text({ time: 'all', only: press })).toBe('Press')
+    expect(text({ time: 'sh', only: press })).toBe('Second half, Press')
+  })
+
+  it('are the halves, or a part beside the full match', () => {
+    const half = (time: 'fh' | 'sh', only: Period['only'] = null) => ({
+      time,
+      only,
+    })
+    for (const time of ['all', 'fh', 'sh'] as const)
+      expect(usualPeriods({ time, only: press }, true, [])).toEqual([
+        half('fh', press),
+        half('sh', press),
+      ])
+    expect(usualPeriods({ time: '0-15', only: null }, true, [])).toEqual([
+      { time: '0-15', only: null },
+      whole,
+    ])
+    expect(usualPeriods(whole, false, [press, pass])).toEqual([
+      { time: 'all', only: press },
+      whole,
+    ])
+    expect(usualPeriods({ time: 'all', only: pass }, false, [])).toEqual([
+      { time: 'all', only: pass },
+      whole,
+    ])
+    expect(usualPeriods(whole, false, [])).toBeNull()
+  })
+
+  it('and players change places rather than meet', () => {
+    expect(replaced(['a', 'b'], 0, 'c')).toEqual(['c', 'b'])
+    expect(replaced(['a', 'b'], 1, 'c')).toEqual(['a', 'c'])
+    expect(replaced(['a', 'b'], 0, 'b')).toEqual(['b', 'a'])
+    expect(replaced(['a', 'b'], 1, 'a')).toEqual(['b', 'a'])
+    expect(replaced(['a', 'b'], 1, 'b')).toEqual(['a', 'b'])
   })
 })
 

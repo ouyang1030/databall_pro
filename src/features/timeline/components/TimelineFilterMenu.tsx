@@ -53,11 +53,6 @@ interface TimelineFilterMenuProps {
   /** In a dialog the control has its name, and goes to no frame. */
   inDialog?: boolean
   defaultOpen?: boolean
-  /** Opened from elsewhere, not by its own button. */
-  forceOpen?: boolean
-  onClose?: () => void
-  /** Where the focus goes; without it, it stays on the page. */
-  onCloseAutoFocus?: (event: Event) => void
   onChange: (filter: TimelineFilter) => void
 }
 
@@ -92,18 +87,13 @@ export function TimelineFilterMenu({
   options,
   inDialog = false,
   defaultOpen = false,
-  forceOpen = false,
-  onClose,
-  // Leave focus on the page: Space then plays the video.
-  onCloseAutoFocus = event => event.preventDefault(),
   onChange,
 }: TimelineFilterMenuProps) {
   const { codes, qualifiers, shown, total } = options
   const { t } = useTranslation()
   const isVideoLoaded = usePlaybackStore(state => state.isVideoLoaded)
   const totalFrames = usePlaybackStore(state => state.totalFrames)
-  const [isOpened, setIsOpened] = useState(defaultOpen)
-  const open = isOpened || forceOpen
+  const [open, setOpen] = useState(defaultOpen)
   const [query, setQuery] = useState('')
   // Codes start closed, so that a long scheme leaves the qualifiers in sight.
   const [expanded, setExpanded] = useState<string[]>([])
@@ -122,10 +112,8 @@ export function TimelineFilterMenu({
   const none = t('timeline.filter.none')
 
   const handleOpenChange = (next: boolean) => {
-    setIsOpened(next)
-    if (next) return
-    setQuery('')
-    onClose?.()
+    setOpen(next)
+    if (!next) setQuery('')
   }
   const toggleSource = (source: TimelineSource) => {
     const next = options.sources.includes(source)
@@ -252,7 +240,8 @@ export function TimelineFilterMenu({
       <PopoverContent
         align="end"
         className="w-72 p-0"
-        onCloseAutoFocus={onCloseAutoFocus}
+        // Leave focus on the page: Space then plays the video.
+        onCloseAutoFocus={e => e.preventDefault()}
       >
         <Command label={label} filter={matchWords} onKeyDown={handleKeyDown}>
           <CommandInput

@@ -1,46 +1,43 @@
-import { useId, useRef } from 'react'
-import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { filterParts } from '@/features/timeline/utils/filterText'
+import {
+  codeOptions,
+  isOffered,
+  type CodeNode,
+} from '@/features/timeline/utils/timelineFilter'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { choosesAnnotations } from '../utils/eventScope'
 import {
   compareConditions,
   conditionText,
+  isSamePeriod,
+  livePeriod,
   numberedName,
+  periodConditions,
   playerNames,
   playerTeam,
-  type Comparison,
+  replaced,
+  usualPeriods,
+  type Period,
   type Player,
 } from '../utils/playerComparison'
 import type { PlayerConditions } from '../utils/playerScopes'
 import { useDataClock } from './useDataClock'
 import type { PlayerScopeState } from './useScope'
 
-/** What a comparison is chosen with: the two that begin one, and the head of
- *  the second side. */
-type Part = Comparison['kind'] | 'second'
+/** One player in two periods, or two players in one. */
+export type ComparisonKind = 'periods' | 'players'
 
-/** The panel in which another condition is being chosen. */
-interface Choosing {
-  by: 'filter' | 'frames'
-  /** The side that stays as it is. */
-  first: PlayerConditions
-  /** Whether only the annotations' time counted when it opened. */
-  annotated: boolean
-  /** Where the focus came from. */
-  from: Part
-}
-
-/** The caller holds it, and ends it with the player or the dataset. */
+/** The caller holds it, and drops it with the dataset. What was not chosen yet
+ *  follows the project's filter; what was is there again the next time. */
 export interface ComparisonState {
-  active: Comparison | null
-  choosing: Choosing | null
-  /** The two sides of the next one, whose annotations do not count yet. Until
-   *  they do, the one shown stays. */
-  next?: { first: PlayerConditions; second: PlayerConditions }
+  kind: ComparisonKind | null
+  periods?: [Period, Period]
+  /** The period of both players. */
+  common?: Period
+  /** The second player, by key. */
+  peer?: string
 }
-export const NOT_COMPARED: ComparisonState = { active: null, choosing: null }
+export const NOT_COMPARED: ComparisonState = { kind: null }
 
 export interface ComparedSide {
   player: Player
@@ -56,54 +53,75 @@ export interface ComparedSide {
 }
 
 /**
- * The player shown beside the same one in other conditions, or beside another
- * one. The second side of either is the live one: the project's filter stays
- * the only one.
+ * The player shown beside the same one in another period, or beside another
+ * one in the same period. The periods are the comparison's own: it begins with
+ * the project's filter and never changes it.
  */
 export function usePlayerComparison(
   scope: PlayerScopeState,
   player: Player | undefined,
   players: Player[],
-  { active, choosing, next }: ComparisonState,
-  onChange: (next: ComparisonState) => void
+  state: ComparisonState,
+  /** The first player is chosen here too. */
+  onChange: (next: ComparisonState, player: string) => void
 ) {
   const { t } = useTranslation()
-  const id = useId()
   const analysis = useTrackingStore(s => s.providerAnalysis)
+  const annotations = useAnnotationStore(s => s.annotations)
   const isMapped = !!useDataClock().toVideo
-  const returnTo = useRef<Part[]>([])
-  const { live, shared, range } = scope
+  const { live, shared, project } = scope
 
-  /** The same choices, whether they have an effect here or not. */
-  const isEqual = (...both: [PlayerConditions, PlayerConditions]) => {
-    const [a, b] = both.map(({ filter, annotated, crop }) =>
-      JSON.stringify([
-        filterParts(filter, t)
-          .map(({ key, text }) => key + text)
-          .sort(),
-        annotated,
-        crop,
-      ])
-    )
-    return a === b
+  const others = players.filter(p => p.key !== player?.key && !p.isAmbiguous)
+  const chosenPeer = others.find(p => p.key === state.peer)
+  // Until another one is chosen, a team-mate.
+  const peer =
+    chosenPeer ?? others.find(p => p.teamId === player?.teamId) ?? others[0]
+
+  // Only annotations that take time, of the teams compared.
+  const sidesShown = [player, state.kind === 'players' ? peer : undefined].map(
+    p => p?.side
+  )
+  const codes: CodeNode[] = isMapped
+    ? codeOptions(
+        annotations.filter(
+          a =>
+            a.projectId === project &&
+            a.endFrame !== null &&
+            a.endFrame > a.startFrame &&
+            isOffered(a, live.sources, undefined) &&
+            (a.team === null || sidesShown.includes(a.team))
+        ),
+        []
+      )
+    : []
+
+  const current = livePeriod(live)
+  const isSame = (a: Period, b: Period) => isSamePeriod(a, b, live, t)
+  const usual = usualPeriods(current, shared.options.times, codes)
+  // A change of the project's filter can make two that go by it the same.
+  const periods =
+    state.periods && !isSame(...state.periods) ? state.periods : usual
+  const common = state.common ?? current
+
+  const conflict = player?.isAmbiguous
+    ? t('analysis.compare.conflict')
+    : undefined
+  /** Why there is no such comparison. */
+  const unavailable = {
+    periods:
+      conflict ?? (periods ? undefined : t('analysis.compare.noPeriods')),
+    players: conflict ?? (peer ? undefined : t('analysis.compare.nobody')),
   }
-
-  // Between one annotation and the next the filter names none for a moment.
-  if (choosing?.annotated && !live.annotated && choosesAnnotations(live.filter))
-    range.setAnnotated(true)
-
-  const beside = (first: PlayerConditions, second = live) =>
-    compareConditions(first, second, player?.side ?? null, analysis, t)
-  // A choice shows at once, but replaces the last one when its panel closes.
-  const shown: Comparison | null =
-    choosing && !beside(choosing.first).isSame
-      ? { kind: 'periods', first: choosing.first }
-      : active
+  const kind = state.kind && !unavailable[state.kind] ? state.kind : null
 
   const sides = ((): [ComparedSide, ComparedSide] | null => {
-    if (!player || !shown) return null
-    if (shown.kind === 'periods') {
-      const { isSame, names } = beside(shown.first)
+    if (!player) return null
+    if (kind === 'periods' && periods) {
+      const [a, b] = periods.map(period => periodConditions(period, live)) as [
+        PlayerConditions,
+        PlayerConditions,
+      ]
+      const { names } = compareConditions(a, b, player.side, analysis, t)
       const side = (conditions: PlayerConditions, name: string) => ({
         player,
         conditions,
@@ -111,124 +129,53 @@ export function usePlayerComparison(
         label: name,
         title: conditionText(conditions, analysis, t),
       })
-      return isSame ? null : [side(shown.first, names[0]), side(live, names[1])]
+      return [side(a, names[0]), side(b, names[1])]
     }
-    const peer = players.find(p => p.key === shown.peer)
-    if (!peer) return null
-    const teamOf = (of: Player) => playerTeam(of, analysis, t)
-    const names = playerNames(player, peer, teamOf)
-    const side = (of: Player, name: string) => ({
-      player: of,
-      conditions: live,
-      name,
-      label: numberedName(of),
-      team: teamOf(of),
-    })
-    return [side(player, names[0]), side(peer, names[1])]
+    if (kind === 'players' && peer) {
+      const teamOf = (of: Player) => playerTeam(of, analysis, t)
+      const names = playerNames(player, peer, teamOf)
+      const side = (of: Player, name: string) => ({
+        player: of,
+        conditions: periodConditions(common, live),
+        name,
+        label: numberedName(of),
+        team: teamOf(of),
+      })
+      return [side(player, names[0]), side(peer, names[1])]
+    }
+    return null
   })()
 
-  /** The conditions that still need others beside them. */
-  const alone =
-    choosing?.by === 'filter'
-      ? choosing.first
-      : active?.kind === 'periods'
-        ? active.first
-        : null
-  /** Annotations are chosen beside these, but do not count yet. */
-  const isUnticked = (first: PlayerConditions) =>
-    isMapped &&
-    !live.annotated &&
-    choosesAnnotations(live.filter) &&
-    beside(first).isSame &&
-    !isEqual(first, live)
-  // Other conditions than those chosen begin nothing.
-  const waiting = next && isEqual(next.second, live) ? next.first : alone
-  const hint = () => {
-    if (player?.isAmbiguous) return t('analysis.compare.conflict')
-    if (waiting && isUnticked(waiting))
-      return t('analysis.compare.tick', {
-        option: t('analysis.explorer.annotated'),
-      })
-    return alone && beside(alone).isSame
-      ? t('analysis.compare.choose')
-      : undefined
+  const change = (next: Partial<ComparisonState>, key = player?.key) => {
+    if (key !== undefined) onChange({ ...state, ...next }, key)
   }
-
-  const idOf = (part: Part) => `${id}-${part}`
-  /** Focuses the first of these on the screen, and says whether one is. */
-  const focus = (...parts: Part[]) =>
-    parts.some(part => {
-      const element = document.getElementById(idOf(part))
-      element?.focus()
-      return !!element
-    })
-  const compare = (to: Comparison | null) =>
-    onChange(to ? { active: to, choosing: null } : NOT_COMPARED)
-  const finish = () => {
-    if (!choosing) return
-    const { first, from } = choosing
-    const isNew = !beside(first).isSame
-    returnTo.current = isNew ? ['second', from] : [from]
-    if (isNew || (!active && isUnticked(first)))
-      compare({ kind: 'periods', first })
-    else if (isUnticked(first))
-      onChange({ active, choosing: null, next: { first, second: live } })
-    else compare(active)
-  }
-  const halves = { ...live, filter: { ...live.filter, time: 'fh' as const } }
-
   return {
     scope,
-    player,
     players,
-    /** Also while nothing sets the sides apart yet. */
-    kind: shown?.kind,
+    hasPlayer: !!player,
+    kind,
     sides,
-    hint: hint(),
-    /** Whether it compares the halves, all else being the same. */
-    isHalves:
-      shown?.kind === 'periods' &&
-      live.filter.time === 'sh' &&
-      beside(shown.first, halves).isSame,
-    /** Counting the annotations' time begins the comparison waiting for it. */
-    range: {
-      ...range,
-      setAnnotated: (on: boolean) => {
-        range.setAnnotated(on)
-        if (on && waiting && isUnticked(waiting))
-          compare({ kind: 'periods', first: waiting })
-      },
+    unavailable,
+    /** The periods shown, of which there is one for two players. */
+    periods: kind === 'players' ? [common] : (periods ?? []),
+    /** What a period can be limited to. */
+    codes,
+    /** The annotations of the project's filter, where one code cannot say it. */
+    hasFilter: current.only === 'filter',
+    /** The second player is only a proposal so far. */
+    isProposed: !chosenPeer,
+    setKind: (next: ComparisonKind | null) => change({ kind: next }),
+    setPeriod: (at: 0 | 1, period: Period) => {
+      if (kind === 'players') change({ common: period })
+      else if (periods)
+        change({ periods: replaced(periods, at, period, isSame) })
     },
-    /** The live conditions in words. */
-    conditions: conditionText(live, analysis, t),
-    idOf,
-    focus,
-    /** Keeps these conditions, the live ones unless others are given, and
-     *  opens the panel to choose what to set beside them. */
-    choose: (by: Choosing['by'], from: Part, first: PlayerConditions = live) =>
-      onChange({
-        active,
-        choosing: { by, first, annotated: live.annotated, from },
-      }),
-    /** For the panel: it opens from here as well as by its own button. */
-    panel: (by: Choosing['by']) => ({
-      forceOpen: choosing?.by === by,
-      onClose: finish,
-      onCloseAutoFocus: (event: Event) => {
-        const parts = returnTo.current
-        returnTo.current = []
-        if (focus(...parts)) event.preventDefault()
-      },
-    }),
-    compareHalves: () => {
-      compare({ kind: 'periods', first: halves })
-      shared.change({ ...live.filter, time: 'sh' })
-    },
-    comparePlayer: (peer: string) => compare({ kind: 'players', peer }),
-    /** Leaves the player and the live conditions. */
-    end: () => {
-      flushSync(() => compare(null))
-      if (active) focus(active.kind)
+    setPlayer: (at: 0 | 1, key: string) => {
+      // The next player is compared in the periods shown.
+      if (kind !== 'players' || !player || !peer)
+        return change(periods ? { periods } : {}, key)
+      const [first, second] = replaced([player.key, peer.key], at, key)
+      change({ peer: second }, first)
     },
   }
 }

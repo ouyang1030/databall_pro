@@ -243,7 +243,6 @@ export function PlayerAnalysisPanel({ player, comparison, onJump }: Props) {
           )}
         </div>
         <ComparedRows
-          comparison={comparison}
           sides={compared}
           answers={[first, second]}
           isSameData={isSameData}
@@ -451,7 +450,6 @@ function PhysicalRows({
 
 /** A line for each measure: both sides and the second minus the first. */
 function ComparedRows({
-  comparison,
   sides,
   answers,
   isSameData,
@@ -462,7 +460,6 @@ function ComparedRows({
   chosen,
   onChoose,
 }: {
-  comparison: PlayerComparison
   sides: [ComparedSide, ComparedSide]
   answers: [AnalyzedSide, AnalyzedSide]
   isSameData: boolean
@@ -565,7 +562,7 @@ function ComparedRows({
   return (
     <div className="overflow-x-auto">
       <table className="w-full max-w-4xl table-fixed text-end tabular-nums [&_td]:px-3 [&_td]:py-1.5 [&_td>button]:-me-1 [&_th]:px-3 [&_th]:py-1">
-        <ComparisonHead comparison={comparison} sides={sides} notes={notes} />
+        <ComparisonHead sides={sides} notes={notes} />
         <tbody>
           {line(
             t('analysis.player.validTime'),

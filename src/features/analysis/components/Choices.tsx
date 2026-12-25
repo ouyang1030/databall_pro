@@ -20,8 +20,6 @@ interface ChoicesProps {
   title?: string
   open?: boolean
   onOpenChange?: (open: boolean) => void
-  onOpenAutoFocus?: (event: Event) => void
-  onCloseAutoFocus?: (event: Event) => void
   children: ReactNode
 }
 
@@ -35,8 +33,6 @@ export function Choices({
   title,
   open,
   onOpenChange,
-  onOpenAutoFocus,
-  onCloseAutoFocus,
   children,
 }: ChoicesProps) {
   return (
@@ -61,8 +57,6 @@ export function Choices({
         align="start"
         collisionPadding={8}
         className={cn('space-y-3 p-3 text-xs', isWide ? 'w-fit' : 'w-64')}
-        onOpenAutoFocus={onOpenAutoFocus}
-        onCloseAutoFocus={onCloseAutoFocus}
       >
         {children}
       </PopoverContent>

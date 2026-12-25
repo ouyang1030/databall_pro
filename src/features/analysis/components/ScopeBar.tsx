@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { teamLabel } from '@/features/annotation/utils/annotationTeam'
@@ -33,17 +33,6 @@ interface ScopeBarProps<T extends Conditions> {
   live?: T
   /** What else limits side A. */
   describe?: (conditions: T) => string | undefined
-  /** The filter panel, where something else opens it too. */
-  panel?: Pick<
-    ComponentProps<typeof TimelineFilterMenu>,
-    'forceOpen' | 'onClose' | 'onCloseAutoFocus'
-  >
-  /** Names the team and the time even where neither is limited. */
-  isExplicit?: boolean
-  /** The next step, while the conditions do not suffice. */
-  hint?: string
-  /** At the end of the row. */
-  actions?: ReactNode
   children?: ReactNode
 }
 
@@ -101,15 +90,10 @@ export function ScopeBar<T extends Conditions>({
   isPinHidden = false,
   live,
   describe,
-  panel,
-  isExplicit = false,
-  hint,
-  actions,
   children,
 }: ScopeBarProps<T>) {
   const { t } = useTranslation()
   const pin = isPinHidden ? null : comparison?.pin
-  const isNamed = isExplicit || !!pin
   const annotated = range?.annotated ?? applied
   const parts = filterParts(filter, t, options.teams ?? undefined)
   const chip = (key: string) => {
@@ -180,11 +164,10 @@ export function ScopeBar<T extends Conditions>({
         filter={filter}
         options={options}
         onChange={change}
-        {...panel}
       />
-      {chip('team') ?? (isNamed && <span>{teamText(filter)}</span>)}
+      {chip('team') ?? (pin && <span>{teamText(filter)}</span>)}
       {chip('time') ??
-        (isNamed && <span>{timeLabel(filter.time ?? 'all', t)}</span>)}
+        (pin && <span>{timeLabel(filter.time ?? 'all', t)}</span>)}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         {others.length > 0 && (
           <span aria-hidden="true" className="h-4 border-s border-border" />
@@ -216,13 +199,7 @@ export function ScopeBar<T extends Conditions>({
             {t('analysis.explorer.restored')}
           </span>
         )}
-        {hint && (
-          <span role="status" className="text-muted-foreground">
-            {hint}
-          </span>
-        )}
       </div>
-      {actions && <div className="ms-auto flex flex-wrap gap-2">{actions}</div>}
     </div>
   )
 }

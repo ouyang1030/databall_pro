@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
@@ -10,354 +10,399 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { codePathText, sourceName } from '@/features/timeline/utils/filterText'
+import { scopes } from '@/features/timeline/utils/matchTime'
+import type {
+  CodeChoice,
+  CodeNode,
+} from '@/features/timeline/utils/timelineFilter'
 import { cn } from '@/lib/utils'
+import { Segments } from '@/shared/components/Segments'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
-import { useDataClock } from '../hooks/useDataClock'
 import type {
   ComparedSide,
+  ComparisonKind,
   PlayerComparison,
 } from '../hooks/usePlayerComparison'
 import {
   matchesPlayer,
+  numberedName,
+  periodText,
   playerTeam,
+  timeText,
+  type Period,
   type Player,
 } from '../utils/playerComparison'
-import type { PlayerConditions } from '../utils/playerScopes'
 import { MINUS } from '../utils/stats'
+import { ScopeBar } from './ScopeBar'
 
-interface MenuProps {
-  comparison: PlayerComparison
-  /** At the head of the second side it changes that one. */
-  isHead?: boolean
-  /** What the button says. */
-  children: string
-}
-
-function MenuButton({
-  children,
-  className,
-  ...props
-}: ComponentProps<typeof Button>) {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      className={cn('h-8 gap-1.5 px-2.5 text-xs font-normal', className)}
-      {...props}
-    >
-      {children}
-      <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
-    </Button>
-  )
-}
-
-/** The second side's head reads as the side, and is named as what it is. */
-const HEAD = 'h-auto min-h-8 text-start font-semibold whitespace-normal'
-
-function MenuItem({
+/** A button that reads as what is chosen, over the list to choose from. */
+function Picker({
   label,
-  note,
-  reason,
-  onSelect,
+  text,
+  open,
+  onOpenChange,
+  children,
 }: {
   label: string
-  /** What else it does. */
-  note?: string
-  /** Why it cannot be chosen. It still takes the focus, to be read. */
-  reason?: string
-  onSelect: () => void
+  text: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  children: ReactNode
 }) {
   return (
-    <DropdownMenuItem
-      aria-disabled={!!reason}
-      className={cn(
-        'flex-col items-start gap-0 text-xs',
-        reason && 'opacity-60'
-      )}
-      onSelect={event => (reason ? event.preventDefault() : onSelect())}
-    >
-      {label}
-      {(reason ?? note) && (
-        <span className="text-muted-foreground">{reason ?? note}</span>
-      )}
-    </DropdownMenuItem>
-  )
-}
-
-/** The same player in two halves, or in any two sets of conditions. */
-function PeriodMenu({
-  comparison,
-  isHead = false,
-  hasFrames = false,
-  children,
-}: MenuProps & { hasFrames?: boolean }) {
-  const { t, i18n } = useTranslation()
-  const { scope, sides, isHalves, idOf } = comparison
-  const { live, shared } = scope
-  const isMapped = !!useDataClock().toVideo
-  const chosen = useRef<'sides' | 'panel'>(undefined)
-  const part = isHead ? 'second' : 'periods'
-  const first = isHead ? sides?.[0].conditions : undefined
-  /** Keeps `from`, the live conditions where there is none yet. */
-  const open = (by: 'filter' | 'frames', from?: PlayerConditions) => {
-    chosen.current = 'panel'
-    comparison.choose(by, part, from)
-  }
-  return (
-    // Without it the menu reads from the left in every language.
-    <DropdownMenu dir={i18n.dir()}>
-      <DropdownMenuTrigger asChild>
-        <MenuButton
-          id={idOf(part)}
-          disabled={comparison.player?.isAmbiguous}
-          className={isHead ? HEAD : undefined}
-          aria-label={
-            isHead ? `${t('analysis.compare.with')}: ${children}` : undefined
-          }
-        >
-          {children}
-        </MenuButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        aria-labelledby={idOf(part)}
-        align={isHead ? 'start' : 'end'}
-        collisionPadding={8}
-        className="max-w-72"
-        // A panel takes the focus by itself.
-        onCloseAutoFocus={event => {
-          if (chosen.current) event.preventDefault()
-          if (chosen.current === 'sides') comparison.focus('second')
-          chosen.current = undefined
-        }}
-      >
-        {first && (
-          <MenuItem
-            label={t('analysis.compare.change')}
-            note={t('analysis.compare.timeline')}
-            onSelect={() => open('filter', first)}
-          />
-        )}
-        {!isHalves && (
-          <MenuItem
-            label={t('analysis.compare.halves')}
-            note={t('analysis.compare.halvesNote')}
-            reason={
-              !shared.options.times
-                ? t('analysis.compare.noHalves')
-                : live.crop
-                  ? t('analysis.compare.hasFrames')
-                  : undefined
-            }
-            onSelect={() => {
-              chosen.current = 'sides'
-              comparison.compareHalves()
-            }}
-          />
-        )}
-        <MenuItem
-          label={t(
-            isHead ? 'analysis.compare.baseline' : 'analysis.compare.custom'
-          )}
-          note={t('analysis.compare.customNote')}
-          onSelect={() => open('filter')}
-        />
-        {hasFrames && (
-          <MenuItem
-            label={`${t('analysis.player.frames')}…`}
-            reason={isMapped ? undefined : t('analysis.explorer.noClock')}
-            onSelect={() => open('frames', first)}
-          />
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-/** Another player of the match, found by name or number. */
-function PlayerPicker({ comparison, isHead = false, children }: MenuProps) {
-  const { t } = useTranslation()
-  const analysis = useTrackingStore(state => state.providerAnalysis)
-  const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const isDone = useRef(false)
-  const { player, players, sides, kind, idOf } = comparison
-  const { filter, change } = comparison.scope.shared
-  const isCurrent = (p: Player) => p.key === player?.key
-  const listed = players.filter(
-    p => isCurrent(p) || !filter.team || p.side === filter.team
-  )
-  const peer =
-    kind === 'players'
-      ? listed.find(p => p.key === sides?.[1].player.key)?.key
-      : undefined
-  const found = listed.filter(p => matchesPlayer(p, query))
-  /** Why this one cannot be chosen. */
-  const noteOf = (p: Player) =>
-    isCurrent(p)
-      ? t('analysis.compare.current')
-      : p.isAmbiguous
-        ? t('analysis.compare.conflict')
-        : undefined
-  const handleOpenChange = (next: boolean) => {
-    setOpen(next)
-    if (!next) setQuery('')
-  }
-  const label = isHead
-    ? `${t('analysis.compare.with')}: ${children}`
-    : t('analysis.compare.players')
-  return (
     // Modal in a dialog, whose scroll lock would hold the list otherwise.
-    <Popover modal open={open} onOpenChange={handleOpenChange}>
+    <Popover modal open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <MenuButton
-          id={idOf(isHead ? 'second' : 'players')}
-          disabled={player?.isAmbiguous}
-          className={isHead ? HEAD : undefined}
-          aria-label={label}
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-8 max-w-72 gap-1.5 px-2.5 text-xs"
+          aria-label={`${label}: ${text}`}
+          title={text}
         >
-          {children}
-        </MenuButton>
+          <span className="truncate">{text}</span>
+          <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
+        </Button>
       </PopoverTrigger>
       <PopoverContent
-        align={isHead ? 'start' : 'end'}
+        align="start"
         collisionPadding={8}
         className="w-72 p-0 text-xs"
-        onCloseAutoFocus={event => {
-          if (!isDone.current) return
-          isDone.current = false
+        // On the time chosen; a search takes the focus by itself.
+        onOpenAutoFocus={event => {
+          const chosen = (
+            event.currentTarget as HTMLElement
+          ).querySelector<HTMLElement>('[aria-pressed="true"]')
+          if (!chosen) return
           event.preventDefault()
-          comparison.focus('second')
+          chosen.focus()
         }}
       >
-        {/* Of two times, the one both players are compared in. */}
-        {kind === 'periods' && (
-          <p className="border-b border-border px-3 py-2">
-            {t('analysis.compare.common', {
-              conditions: comparison.conditions,
-            })}
-          </p>
-        )}
-        <Command label={label} shouldFilter={false} defaultValue={peer}>
-          <CommandInput
-            value={query}
-            onValueChange={setQuery}
-            placeholder={t('analysis.compare.search')}
-            className="h-8 text-xs"
-          />
-          <CommandList className="max-h-72">
-            {[...new Set(found.map(p => p.teamId))].map(teamId => {
-              const members = found.filter(p => p.teamId === teamId)
-              return (
-                <CommandGroup
-                  key={teamId}
-                  heading={members[0] && playerTeam(members[0], analysis, t)}
-                >
-                  {members.map(p => (
-                    <CommandItem
-                      key={p.key}
-                      value={p.key}
-                      disabled={!!noteOf(p)}
-                      className="text-xs"
-                      onSelect={() => {
-                        isDone.current = true
-                        comparison.comparePlayer(p.key)
-                        handleOpenChange(false)
-                      }}
-                    >
-                      <span className="w-5 shrink-0 text-end tabular-nums text-muted-foreground">
-                        {p.jersey}
-                      </span>{' '}
-                      <span className="min-w-0 truncate" title={p.name}>
-                        {p.name}
-                      </span>{' '}
-                      {noteOf(p) && (
-                        <span className="ms-auto shrink-0 text-muted-foreground">
-                          {noteOf(p)}
-                        </span>
-                      )}
-                      {p.key === peer && (
-                        <Check className="ms-auto size-3" aria-hidden="true" />
-                      )}
-                    </CommandItem>
-                  ))}
-                </CommandGroup>
-              )
-            })}
-            {found.length === 0 ? (
-              <p className="px-3 py-4 text-center text-muted-foreground">
-                {t('timeline.filter.noResults')}
-              </p>
-            ) : (
-              !listed.some(p => !noteOf(p)) && (
-                <p className="px-3 py-3 text-muted-foreground">
-                  {t('analysis.compare.nobody')}
-                </p>
-              )
-            )}
-            {listed.length < players.length && (
-              // In reach of the arrows, and in sight below a long list.
-              <CommandItem
-                value="both teams"
-                className="sticky bottom-0 justify-between rounded-none border-t border-border bg-popover px-3 text-xs"
-                onSelect={() => change({ ...filter, team: undefined })}
-              >
-                {t('analysis.compare.bothTeams')}{' '}
-                <span className="text-muted-foreground">
-                  {t('analysis.compare.timeline')}
-                </span>
-              </CommandItem>
-            )}
-          </CommandList>
-        </Command>
+        {children}
       </PopoverContent>
     </Popover>
   )
 }
 
-/** Begins either comparison, or ends the one shown. */
-export function CompareActions({
-  comparison,
-  hasFrames,
+/** Any player of the match, found by name or number. */
+function PlayerPicker({
+  comparison: { players, isProposed, setPlayer },
+  at,
+  player,
 }: {
   comparison: PlayerComparison
-  /** The view can be limited to video frames. */
-  hasFrames?: boolean
+  at: 0 | 1
+  player: Player
 }) {
   const { t } = useTranslation()
-  const { kind } = comparison
+  const analysis = useTrackingStore(state => state.providerAnalysis)
+  // Whom to compare with is the next question, until it is answered.
+  const [open, setOpen] = useState(at === 1 && isProposed)
+  const [query, setQuery] = useState('')
+  const found = players.filter(p => matchesPlayer(p, query))
+  const label = t(
+    at ? 'analysis.compare.with' : 'analysis.metrics.table.player'
+  )
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next) setQuery('')
+  }
   return (
-    <>
-      {kind !== 'periods' && (
-        <PeriodMenu comparison={comparison} hasFrames={hasFrames}>
-          {t('analysis.compare.periods')}
-        </PeriodMenu>
-      )}
-      {kind !== 'players' && (
-        <PlayerPicker comparison={comparison}>
-          {t('analysis.compare.players')}
-        </PlayerPicker>
-      )}
-      {kind && (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 px-2.5 text-xs font-normal"
-          onClick={comparison.end}
+    <Picker
+      label={label}
+      text={numberedName(player)}
+      open={open}
+      onOpenChange={handleOpenChange}
+    >
+      <Command label={label} shouldFilter={false} defaultValue={player.key}>
+        <CommandInput
+          value={query}
+          onValueChange={setQuery}
+          placeholder={t('analysis.compare.search')}
+          className="h-8 text-xs"
+        />
+        <CommandList className="max-h-72">
+          {[...new Set(found.map(p => p.teamId))].map(teamId => {
+            const members = found.filter(p => p.teamId === teamId)
+            return (
+              <CommandGroup
+                key={teamId}
+                heading={members[0] && playerTeam(members[0], analysis, t)}
+              >
+                {members.map(p => (
+                  <CommandItem
+                    key={p.key}
+                    value={p.key}
+                    disabled={p.isAmbiguous}
+                    className="text-xs"
+                    onSelect={() => {
+                      setPlayer(at, p.key)
+                      handleOpenChange(false)
+                    }}
+                  >
+                    <span className="w-5 shrink-0 text-end tabular-nums text-muted-foreground">
+                      {p.jersey}
+                    </span>{' '}
+                    <span className="min-w-0 truncate" title={p.name}>
+                      {p.name}
+                    </span>{' '}
+                    {p.isAmbiguous && (
+                      <span className="ms-auto shrink-0 text-muted-foreground">
+                        {t('analysis.compare.conflict')}
+                      </span>
+                    )}
+                    {p.key === player.key && (
+                      <Check className="ms-auto size-3" aria-hidden="true" />
+                    )}
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            )
+          })}
+          {found.length === 0 && (
+            <p className="px-3 py-4 text-center text-muted-foreground">
+              {t('timeline.filter.noResults')}
+            </p>
+          )}
+        </CommandList>
+      </Command>
+    </Picker>
+  )
+}
+
+/** The codes one below the other, with how deep each one lies. */
+const listed = (
+  nodes: CodeNode[],
+  depth = 0
+): (CodeNode & { depth: number })[] =>
+  nodes.flatMap(node => [
+    { ...node, depth },
+    ...listed(node.children, depth + 1),
+  ])
+const codeKey = ({ source, path }: CodeChoice) => JSON.stringify([source, path])
+
+/** A time of the match, or annotations: those of the whole match, until a time
+ *  is chosen for them too. */
+function PeriodPicker({
+  comparison: { scope, codes, hasFilter, setPeriod },
+  at,
+  period,
+}: {
+  comparison: PlayerComparison
+  at: 0 | 1
+  period: Period
+}) {
+  const { t } = useTranslation()
+  const { live, shared } = scope
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const label = t(at ? 'analysis.compare.with' : 'analysis.compare.period')
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next) setQuery('')
+  }
+  const choose = (next: Partial<Period>) => {
+    setPeriod(at, { ...period, ...next })
+    handleOpenChange(false)
+  }
+  const words = query.trim().toLowerCase().split(/\s+/)
+  const isFound = (text: string) =>
+    words.every(word => text.toLowerCase().includes(word))
+  const found = listed(codes).filter(({ path }) =>
+    isFound(codePathText(path, t))
+  )
+  const only =
+    period.only && period.only !== 'filter'
+      ? codeKey(period.only)
+      : (period.only ?? 'all')
+  const item = (
+    key: string,
+    text: string,
+    choice: Period['only'],
+    shown = text,
+    depth = 0
+  ) => (
+    <CommandItem
+      key={key}
+      value={key}
+      className="text-xs"
+      style={{ paddingInlineStart: `${8 + depth * 14}px` }}
+      onSelect={() =>
+        choose(choice ? { only: choice, time: 'all' } : { only: null })
+      }
+    >
+      <Check
+        className={cn('size-3', key !== only && 'opacity-0')}
+        aria-hidden="true"
+      />
+      <span className="truncate" title={text}>
+        {shown}
+      </span>
+    </CommandItem>
+  )
+  const filterText = periodText({ time: 'all', only: 'filter' }, live, t)
+  return (
+    <Picker
+      label={label}
+      text={periodText(period, live, t)}
+      open={open}
+      onOpenChange={handleOpenChange}
+    >
+      {shared.options.times && (
+        <div
+          role="group"
+          aria-label={t('analysis.compare.period')}
+          className="grid grid-cols-3 gap-1 p-2"
         >
-          {t('analysis.compare.end')}
-        </Button>
+          {scopes.map(time => (
+            <button
+              key={time}
+              type="button"
+              aria-pressed={period.time === time}
+              className="min-h-7 rounded border border-border px-1 hover:bg-muted aria-pressed:border-primary/40 aria-pressed:bg-primary/15"
+              onClick={() => choose({ time })}
+            >
+              {timeText(time, t)}
+            </button>
+          ))}
+        </div>
       )}
-    </>
+      {(codes.length > 0 || hasFilter) && (
+        <Command
+          label={t('timeline.filter.codes')}
+          shouldFilter={false}
+          defaultValue={only}
+          className="h-auto border-t border-border"
+        >
+          <CommandInput
+            value={query}
+            onValueChange={setQuery}
+            placeholder={t('timeline.filter.codes')}
+            className="h-8 text-xs"
+          />
+          <CommandList className="max-h-60">
+            {!query.trim() && (
+              <CommandGroup>
+                {item('all', t('analysis.compare.unlimited'), null)}
+                {hasFilter && item('filter', filterText, 'filter')}
+              </CommandGroup>
+            )}
+            {[...new Set(found.map(({ source }) => source))].map(source => (
+              <CommandGroup
+                key={source ?? 'own'}
+                heading={
+                  shared.options.kinds.length > 0
+                    ? sourceName(source, t)
+                    : undefined
+                }
+              >
+                {found
+                  .filter(of => of.source === source)
+                  .map(({ path, depth }) =>
+                    item(
+                      codeKey({ source, path }),
+                      codePathText(path, t),
+                      { source, path },
+                      // Search results stand without what they are under.
+                      codePathText(query.trim() ? path : path.slice(-1), t),
+                      query.trim() ? 0 : depth
+                    )
+                  )}
+              </CommandGroup>
+            ))}
+            {found.length === 0 && query.trim() && (
+              <p className="px-3 py-4 text-center text-muted-foreground">
+                {t('timeline.filter.noResults')}
+              </p>
+            )}
+          </CommandList>
+        </Command>
+      )}
+    </Picker>
+  )
+}
+
+/** Above a player's result: the project's filter or, of a comparison, all that
+ *  is compared; and which of them. */
+export function PlayerBar({
+  comparison,
+  isUnmapped,
+}: {
+  comparison: PlayerComparison
+  /** The annotations' time in the data is unknown. */
+  isUnmapped: boolean
+}) {
+  const { t } = useTranslation()
+  const { scope, kind, sides, periods, unavailable, setKind } = comparison
+  const versus = (
+    <span className="text-muted-foreground">
+      {t('analysis.compare.versus')}
+    </span>
+  )
+  const player = (at: 0 | 1) =>
+    sides && (
+      <PlayerPicker comparison={comparison} at={at} player={sides[at].player} />
+    )
+  const period = (at: 0 | 1) =>
+    periods[at] && (
+      <PeriodPicker comparison={comparison} at={at} period={periods[at]} />
+    )
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+      <div className="min-w-0 flex-1">
+        {kind ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {player(0)}
+            {kind === 'players' && (
+              <>
+                {versus}
+                {player(1)}
+              </>
+            )}
+            <span aria-hidden="true" className="h-4 border-s border-border" />
+            {period(0)}
+            {kind === 'periods' && (
+              <>
+                {versus}
+                {period(1)}
+              </>
+            )}
+          </div>
+        ) : (
+          <ScopeBar
+            shared={scope.shared}
+            range={scope.range}
+            isUnmapped={isUnmapped}
+          />
+        )}
+      </div>
+      {comparison.hasPlayer && (
+        <Segments<ComparisonKind | 'single'>
+          name="player-comparison"
+          label={t('analysis.compare.start')}
+          value={kind ?? 'single'}
+          onChange={next => setKind(next === 'single' ? null : next)}
+          options={[
+            { value: 'single', label: t('analysis.compare.single') },
+            {
+              value: 'periods',
+              label: t('analysis.compare.periods'),
+              unavailable: unavailable.periods,
+            },
+            {
+              value: 'players',
+              label: t('analysis.compare.players'),
+              unavailable: unavailable.players,
+            },
+          ]}
+        />
+      )}
+    </div>
   )
 }
 
@@ -374,24 +419,19 @@ function DifferenceName({
   )
 }
 
-/** The heads of a table with a row for each measure: both sides, of which the
- *  second can be changed here, and their difference. */
+/** The heads of a table with a row for each measure: both sides and their
+ *  difference. */
 export function ComparisonHead({
-  comparison,
   sides,
   title,
   notes,
-  hasFrames,
 }: {
-  comparison: PlayerComparison
   sides: [ComparedSide, ComparedSide]
   /** What the rows are of. */
   title?: string
   /** Why a side holds nothing, or less. */
   notes: (string | undefined)[]
-  hasFrames?: boolean
 }) {
-  const Head = comparison.kind === 'players' ? PlayerPicker : PeriodMenu
   return (
     <thead>
       <tr className="align-bottom">
@@ -399,27 +439,17 @@ export function ComparisonHead({
           {title}
         </th>
         {sides.map((side, i) => (
-          <th key={i} scope="col" title={side.title}>
+          <th key={i} scope="col" title={side.title} className="font-semibold">
             {side.team && (
               <span className="block font-normal text-muted-foreground">
                 {side.team}
               </span>
             )}{' '}
-            {i ? (
-              <Head comparison={comparison} isHead hasFrames={hasFrames}>
-                {side.label}
-              </Head>
-            ) : (
-              <span className="inline-flex min-h-8 items-center font-semibold">
-                {side.label}
-              </span>
-            )}
+            {side.label}
           </th>
         ))}
-        <th scope="col">
-          <span className="inline-flex min-h-8 items-center font-semibold">
-            <DifferenceName sides={sides} />
-          </span>
+        <th scope="col" className="font-semibold">
+          <DifferenceName sides={sides} />
         </th>
       </tr>
       {notes.some(Boolean) && (

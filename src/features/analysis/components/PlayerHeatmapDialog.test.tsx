@@ -373,18 +373,18 @@ describe('the areas', () => {
         )
       )
   const second = () => button(/^Compared with/)
-  const choose = async (
-    user: ReturnType<typeof userEvent.setup>,
-    entry: string | RegExp,
-    choice: RegExp
-  ) => {
-    await user.click(button(entry))
+  type User = ReturnType<typeof userEvent.setup>
+  /** The list of players opens by itself the first time. */
+  const comparePlayer = async (user: User, name: RegExp) => {
+    await user.click(radio('Compare players'))
+    await user.click(await screen.findByRole('option', { name }))
+  }
+  const chooseTime = async (user: User, side: RegExp, name: string) => {
+    await user.click(button(side))
     await user.click(
-      await screen.findByRole(
-        /players/.test(String(entry)) ? 'option' : 'menuitem',
-        {
-          name: choice,
-        }
+      within(screen.getByRole('group', { name: 'Period' })).getByRole(
+        'button',
+        { name }
       )
     )
   }
@@ -392,7 +392,7 @@ describe('the areas', () => {
   it('compares every area between two times', async () => {
     const user = await openAreas()
     await user.click(button('Left wing'))
-    await choose(user, 'Compare periods', /^First half vs/)
+    await user.click(radio('Compare periods'))
     await waitFor(() => expect(rows()).toHaveLength(4))
     await waitFor(() => expect(rows()[1]?.[3]).toBe('+5.0 pp'))
     expect(rows()[0]).toEqual([
@@ -406,19 +406,15 @@ describe('the areas', () => {
 
   it('compares two times side by side, or by their difference', async () => {
     const user = await openAreas()
-    await choose(user, 'Compare periods', /^Another time/)
-    await user.selectOptions(
-      screen.getByRole('combobox', { name: 'Time Filter' }),
-      'sh'
-    )
-    await user.keyboard('{Escape}')
+    await user.click(radio('Compare periods'))
+    await chooseTime(user, /^Period/, 'Full Match')
     await waitFor(() =>
       expect(asked()?.scopes).toEqual([[[0, 5000000]], [[3600000, 5000000]]])
     )
     expect(await screen.findByText('30.0%')).toBeInTheDocument()
     expect(screen.getByText('+5.0')).toBeInTheDocument()
     // One player, named once.
-    expect(screen.getByText('10 Ana')).toBeInTheDocument()
+    expect(screen.getAllByText('10 Ana')).toHaveLength(1)
     expect(screen.queryByRole('radiogroup', { name: 'Player' })).toBeNull()
     expect(screen.queryByRole('radio', { name: 'Heatmap' })).toBeNull()
     await user.click(radio('Difference'))
@@ -427,10 +423,19 @@ describe('the areas', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('More: Full Match')).toBeInTheDocument()
     expect(screen.getByText('More: Second half')).toBeInTheDocument()
-    // Ending keeps the conditions of the second.
-    await user.click(button('End comparison'))
+    // The next player is shown the same way.
+    await user.click(button(/^Player/))
+    await user.click(await screen.findByRole('option', { name: /Bea/ }))
+    await waitFor(() => expect(asked()?.playerId).toBe('3'))
+    expect(asked()?.scopes).toHaveLength(2)
+    expect(radio('Difference')).toBeChecked()
+    // The filter is as it was.
+    await user.click(radio('Single'))
     expect(radio('Areas')).toBeChecked()
-    await waitFor(() => expect(asked()?.scopes).toEqual([[[3600000, 5000000]]]))
+    expect(radio(/Bea/)).toBeChecked()
+    await waitFor(() => expect(asked()?.scopes).toEqual([[[0, 5000000]]]))
+    await user.click(radio(/Ana/))
+    await waitFor(() => expect(asked()?.playerId).toBe('1'))
     await user.click(radio(/Bea/))
     await waitFor(() => expect(asked()?.playerId).toBe('3'))
     expect(asked()?.scopes).toHaveLength(1)
@@ -466,7 +471,7 @@ describe('the areas', () => {
       await screen.findByRole('button', { name: 'Right half-space' })
     )
     await user.click(button('Left half-space'))
-    await choose(user, 'Compare players', /Eve/)
+    await comparePlayer(user, /Eve/)
     await waitFor(() => expect(second()).toHaveFocus())
     await waitFor(() =>
       expect(rows()).toEqual([
@@ -506,21 +511,13 @@ describe('the areas', () => {
     analyze()
     const user = open()
     await waitFor(() => expect(button('Copy')).toBeEnabled())
-    // Looking for a player leaves the heatmap in place.
-    await user.click(button('Compare players'))
-    expect(screen.getByRole('img', { name: 'Ana', hidden: true })).toBeVisible()
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(button('Compare players')).toHaveFocus())
-    expect(commands.analyzePlayer).not.toHaveBeenCalled()
-
-    await choose(user, 'Compare players', /Bea/)
+    await comparePlayer(user, /Bea/)
     expect(await screen.findByText('Share of time in the area')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
     expect(screen.queryByRole('radiogroup', { name: 'Player' })).toBeNull()
     // The area where the first player is most holds for both.
     await waitFor(() => expect(asked()?.regions).toEqual([{ channel: 1 }]))
-    await user.click(button('End comparison'))
-    expect(button('Compare players')).toHaveFocus()
+    await user.click(radio('Single'))
     expect(radio('Heatmap')).toBeChecked()
     expect(radio(/Ana/)).toBeChecked()
     await waitFor(() => expect(button('Copy')).toBeEnabled())
@@ -540,7 +537,7 @@ describe('the areas', () => {
       }
     )
     const user = open()
-    await choose(user, 'Compare players', /Bea/)
+    await comparePlayer(user, /Bea/)
     await waitFor(() => expect(second()).toHaveFocus())
     const confirm = await screen.findByRole('button', { name: /^Confirm/ })
     expect(rows().at(-1)).toEqual(['Whole pitch', '—', '—', '—'])
@@ -562,14 +559,14 @@ describe('the areas', () => {
 
   it('ends a comparison with the dataset', async () => {
     const user = await openAreas()
-    await choose(user, 'Compare players', /Bea/)
+    await comparePlayer(user, /Bea/)
     await screen.findByText('Share of time in the area')
     act(() =>
       useTrackingStore.setState(s => ({
         providerAnalysis: { ...s.providerAnalysis! },
       }))
     )
-    expect(screen.queryByRole('button', { name: 'End comparison' })).toBeNull()
+    expect(radio('Single')).toBeChecked()
     expect(radio(/Ana/)).toBeChecked()
   })
 
@@ -586,7 +583,7 @@ describe('the areas', () => {
       }
     )
     const user = open()
-    await choose(user, 'Compare players', /Bea/)
+    await comparePlayer(user, /Bea/)
     // The second is known, and is most on the right wing.
     expect(await screen.findByText('25.0%')).toBeVisible()
     await act(async () => answerFirst())
@@ -603,7 +600,7 @@ describe('the areas', () => {
   it('keeps the difference while one player waits for another area', async () => {
     const answerNow = analyze().getMockImplementation()!
     const user = open()
-    await choose(user, 'Compare players', /Bea/)
+    await comparePlayer(user, /Bea/)
     await waitFor(() => expect(radio('Difference')).toBeEnabled())
     await user.click(radio('Difference'))
     const map = () => screen.queryByRole('img', { name: 'Bea − Ana' })
@@ -630,76 +627,40 @@ describe('the areas', () => {
   it('stays with the first player, whom the filter may leave out', async () => {
     analyze()
     const user = open()
-    await choose(user, 'Compare periods', /^Another time/)
-    // Even before anything is compared nobody else takes the place.
-    setFilter({ team: 'away' })
-    await user.keyboard('{Escape}')
-    await screen.findByText('Not in the chosen team')
-    expect(rows()[0]?.slice(1, 3)).toEqual(['Both teams', 'Away (Blues)'])
-    expect(radio('Difference')).toBeDisabled()
-    expect(radio('Difference')).toHaveAccessibleDescription(
-      'Not in the chosen team'
-    )
-    await user.click(button('End comparison'))
-    expect(listed()).toEqual(['9Eve'])
-    expect(radio(/Eve/)).not.toBeChecked()
-    expect(screen.getByRole('img', { name: 'Ana' })).toBeInTheDocument()
+    setFilter({ team: 'home' })
+    await user.click(radio('Compare periods'))
+    await user.click(button(/^Player/))
+    await user.click(await screen.findByRole('option', { name: /Eve/ }))
+    await waitFor(() => expect(asked()?.playerId).toBe('2'))
+    await waitFor(() => expect(radio('Difference')).toBeEnabled())
+    await user.click(radio('Single'))
+    expect(listed()).toEqual(['10Ana', '11Bea'])
+    expect(radio(/Ana/)).not.toBeChecked()
+    expect(screen.getByRole('img', { name: 'Eve' })).toBeInTheDocument()
     expect(await screen.findByText('Not in the chosen team')).toBeVisible()
     // Listed again, the player follows the filter as before.
     setFilter({})
-    expect(radio(/Ana/)).toBeChecked()
-    setFilter({ team: 'away' })
     expect(radio(/Eve/)).toBeChecked()
+    setFilter({ team: 'home' })
+    expect(radio(/Ana/)).toBeChecked()
   })
 
-  it('compares two ranges of video frames, which rule out the halves', async () => {
+  it('limits both sides to the video frames chosen', async () => {
     const user = await openAreas()
-    await choose(user, 'Compare periods', /^Video frames/)
-    const [from, to] = [1, 2].map(i =>
-      screen.getByLabelText(`Video frames ${i}`)
-    )
-    expect(from).toHaveFocus()
-    await user.type(from!, '100')
-    await user.type(to!, '200')
-    await user.click(screen.getAllByRole('button', { name: 'Apply' }).at(-1)!)
-    await user.keyboard('{Escape}')
-    await waitFor(() => expect(second()).toHaveFocus())
-    // Data time is 2 × video time + 1.
-    await waitFor(() => expect(asked()?.scopes[1]).toEqual([[9000, 17000]]))
-    expect(rows()[0]?.slice(1, 3)).toEqual([
-      'Full Match',
-      'Video frames 100–200',
-    ])
-    await user.click(second())
-    await user.click(
-      await screen.findByRole('menuitem', { name: /^Video frames/ })
-    )
-    expect(screen.getByLabelText('Video frames 1')).toHaveValue(100)
-    await user.keyboard('{Escape}')
-    await user.click(second())
-    const halves = await screen.findByRole('menuitem', { name: /^First half/ })
-    expect(halves).toHaveTextContent('Clear the video frames first')
-    await user.click(halves)
-    expect(
-      useUIStore.getState().timelineFilters[mockProject.id]
-    ).toBeUndefined()
-    await user.keyboard('{Escape}')
-
-    // The panel stays, with the focus, while the maps make room for others.
-    await user.click(button(/^Exact range/))
+    await user.click(radio('Compare periods'))
+    await user.click(button('Exact range'))
     const frames = () => screen.getByLabelText('Video frames 1')
     const panel = frames().closest('[role="dialog"]')
-    await user.click(button('Clear'))
-    await screen.findByText('Choose another time or annotation')
-    expect(frames()).toHaveValue(null)
-    expect(panel).toContainElement(frames())
-    expect(panel).toHaveFocus()
     await user.type(frames(), '100')
     await user.type(screen.getByLabelText('Video frames 2'), '200{Enter}')
-    // What is behind the panel is hidden from everybody else.
-    await screen.findByRole('button', { name: /^Compared with/, hidden: true })
+    // The panel stays, with the focus.
     expect(panel).toContainElement(frames())
     expect(panel).toHaveFocus()
+    // Data time is 2 × video time + 1, all of it in the first half.
+    await waitFor(() => expect(asked()?.scopes).toEqual([[[9000, 17000]], []]))
+    await user.keyboard('{Escape}')
+    expect(screen.getByText('No data matches the filter.')).toBeVisible()
+    expect(button('Exact range: Video frames 100–200')).toBeVisible()
   })
 
   it('aligns two players only when both attack to the right', async () => {
@@ -711,7 +672,7 @@ describe('the areas', () => {
       ],
     })
     const user = await openAreas()
-    await choose(user, 'Compare players', /^4/)
+    await comparePlayer(user, /^4/)
     expect(
       await screen.findByText(/^Attacking direction unknown/, {
         selector: '[role="status"]',
@@ -731,7 +692,7 @@ describe('the areas', () => {
     // Only the picture is left to look at: a drag marks no area.
     expect(document.querySelector('svg.cursor-crosshair')).toBeNull()
     // The areas chosen before come back with the single player.
-    await user.click(button('End comparison'))
+    await user.click(radio('Single'))
     await waitFor(() => expect(asked()?.regions).toEqual([{ channel: 1 }]))
   })
 
@@ -740,7 +701,7 @@ describe('the areas', () => {
       trackedPlayers: [{ playerId: '1', teamId: '20', side: null }],
     })
     const user = await openAreas()
-    await choose(user, 'Compare periods', /^First half vs/)
+    await user.click(radio('Compare periods'))
     await waitFor(() => expect(rows()[1]?.[3]).toBe('+5.0 pp'))
     point([0.5, 0.5], [0.8, 0.75])
     await waitFor(() =>
@@ -766,7 +727,7 @@ describe('the areas', () => {
     )
     const user = open()
     await user.click(radio('Areas'))
-    await choose(user, 'Compare players', /Bea/)
+    await comparePlayer(user, /Bea/)
     // Never in the area is a share of zero; never on the pitch is none.
     await waitFor(() =>
       expect(rows().at(-1)?.slice(1)).toEqual([
