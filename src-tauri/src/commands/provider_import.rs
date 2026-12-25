@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::ScopedJoinHandle;
 use tauri::{Emitter, Manager, State, Window};
 use uuid::Uuid;
 
@@ -248,7 +249,7 @@ fn import_provider_bundle_blocking(
     let archive_path = dataset_dir.join("sources.zip");
     let cancelled = cancellation.start(&dataset_id)?;
 
-    let result = (|| -> AppResult<ProviderImportResult> {
+    let import = |archiving: ScopedJoinHandle<'_, AppResult<PreparedArchive>>| {
         emit_progress(
             progress,
             &dataset_id,
@@ -258,39 +259,16 @@ fn import_provider_bundle_blocking(
             "Provider data detected",
         );
         cancellation.check(&dataset_id)?;
-        emit_progress(
-            progress,
-            &dataset_id,
-            "archive",
-            0,
-            None,
-            "Archiving original provider files",
-        );
-        let (manifest_json, stored_archive_path) = prepare_provider_archive(
-            project_db,
-            &project_dir,
-            &project.id,
-            &bundle,
-            &archive_path,
-        )?;
-        cancellation.check(&dataset_id)?;
-        emit_progress(
-            progress,
-            &dataset_id,
-            "archive",
-            1,
-            Some(1),
-            "Original provider files archived",
-        );
-
+        // The archive is still being written; its manifest and its path, which
+        // a reused archive changes, are stored once it is done.
         project_db.begin_provider_dataset(NewProviderDataset {
             project_id: &project.id,
             dataset_id: &dataset_id,
             kind: bundle.kind,
             match_id: bundle.preflight.match_id.as_deref(),
             frame_rate: bundle.preflight.frame_rate,
-            archive_path: &stored_archive_path,
-            manifest_json: &manifest_json,
+            archive_path: &to_project_relative(&project_dir, &archive_path.to_string_lossy()),
+            manifest_json: "{}",
         })?;
         cancellation.check(&dataset_id)?;
 
@@ -454,6 +432,38 @@ fn import_provider_bundle_blocking(
             Some(materialized)
         };
 
+        // No dataset becomes active without its archived sources. The archive
+        // is usually done by now; its error is reported here if it failed.
+        emit_progress(
+            progress,
+            &dataset_id,
+            "archive",
+            0,
+            None,
+            "Archiving original provider files",
+        );
+        let archive = archiving
+            .join()
+            .map_err(|_| AppError::Internal("Provider archiving panicked".to_string()))?;
+        // A cancel stops the archive too, so it is checked before that error.
+        cancellation.check(&dataset_id)?;
+        let archive = archive?;
+        project_db.record_provider_dataset_archive(
+            &project.id,
+            &dataset_id,
+            &archive.stored_path,
+            &archive.manifest_json,
+        )?;
+        emit_progress(
+            progress,
+            &dataset_id,
+            "archive",
+            1,
+            Some(1),
+            "Original provider files archived",
+        );
+        cancellation.check(&dataset_id)?;
+
         emit_progress(
             progress,
             &dataset_id,
@@ -535,7 +545,27 @@ fn import_provider_bundle_blocking(
             diagnostics,
             exports,
         })
-    })();
+    };
+    // Compressing the sources and importing them each keep one core busy, so
+    // the archive is written beside the import, not before it.
+    let result = std::thread::scope(|scope| {
+        let archiving = scope.spawn(|| {
+            prepare_provider_archive(
+                project_db,
+                &project_dir,
+                &project.id,
+                &bundle,
+                &archive_path,
+                &cancelled,
+            )
+        });
+        let result = import(archiving);
+        if result.is_err() {
+            // The import is over: do not finish an archive nobody will use.
+            cancelled.store(true, Ordering::Relaxed);
+        }
+        result
+    });
 
     if result.is_err() {
         project_db.discard_provider_dataset(&project.id, &dataset_id);
@@ -581,18 +611,26 @@ fn resolve_dataset_archive_path(
         .or_else(|| Some(provider_data_dir.join(dataset_id).join("sources.zip")).filter(in_project))
 }
 
+/// The archived sources of an import: where the project stores them, relative
+/// to its folder, and the manifest that names, sizes and hashes them.
+struct PreparedArchive {
+    manifest_json: String,
+    stored_path: String,
+}
+
 /// Reuse an existing valid `sources.zip` in this project when every file name,
 /// size and SHA-256 already matches; otherwise write a new archive at
 /// `archive_path`. The sources are hashed for that comparison only when a
 /// stored manifest already lists their names and sizes, so an import of new
-/// files still reads them once.
+/// files still reads them once. Stops with an error once `cancelled` is set.
 fn prepare_provider_archive(
     project_db: &DuckDb,
     project_dir: &Path,
     project_id: &str,
     bundle: &DetectedProviderBundle,
     archive_path: &Path,
-) -> AppResult<(String, String)> {
+    cancelled: &AtomicBool,
+) -> AppResult<PreparedArchive> {
     let shape = provider_bundle_shape(bundle)?;
     let same_shape = |fingerprint: &ProviderSourceFingerprint| {
         fingerprint.len() == shape.len()
@@ -616,7 +654,7 @@ fn prepare_provider_archive(
         .collect();
 
     if !candidates.is_empty() {
-        let manifest_json = hash_provider_bundle(bundle)?;
+        let manifest_json = hash_provider_bundle(bundle, cancelled)?;
         if let Some(fingerprint) = provider_bundle_fingerprint(&manifest_json) {
             for (candidate, record) in &candidates {
                 if candidate != &fingerprint {
@@ -628,21 +666,24 @@ fn prepare_provider_archive(
                     record.archive_path.as_deref(),
                 ) {
                     if is_valid_zip_archive(&existing_archive, fingerprint.len()) {
-                        return Ok((
+                        return Ok(PreparedArchive {
                             manifest_json,
-                            to_project_relative(project_dir, &existing_archive.to_string_lossy()),
-                        ));
+                            stored_path: to_project_relative(
+                                project_dir,
+                                &existing_archive.to_string_lossy(),
+                            ),
+                        });
                     }
                 }
             }
         }
     }
 
-    let manifest_json = archive_provider_bundle(bundle, archive_path)?;
-    Ok((
+    let manifest_json = archive_provider_bundle(bundle, archive_path, cancelled)?;
+    Ok(PreparedArchive {
         manifest_json,
-        to_project_relative(project_dir, &archive_path.to_string_lossy()),
-    ))
+        stored_path: to_project_relative(project_dir, &archive_path.to_string_lossy()),
+    })
 }
 
 fn remove_dir_all_ignoring_missing(path: &Path, label: &str) {
@@ -1800,8 +1841,9 @@ mod tests {
         }
     }
 
-    /// Cancelling a re-import that reused the active dataset's `sources.zip`
-    /// must leave the active dataset's archive and exports completely intact.
+    /// Cancelling a re-import — while its sources are still being archived, or
+    /// once it has reused the active dataset's `sources.zip` — must leave the
+    /// active dataset's archive and exports completely intact.
     #[test]
     fn a_cancelled_reimport_of_identical_sources_leaves_the_active_archive_intact() {
         let source = tempdir().unwrap();
@@ -1818,36 +1860,91 @@ mod tests {
         let first_zip = datasets_dir.join(&first).join("sources.zip");
         let original_bytes = std::fs::read(&first_zip).unwrap();
 
-        let cancellation = ProviderImportCancellation::default();
-        let outcome = import_provider_bundle_blocking(
-            &database,
-            &cancellation,
-            &|progress| {
-                if progress.stage == "archive" && progress.completed == 1 {
-                    let _ = cancellation.cancel(&progress.dataset_id);
-                }
-            },
-            test_project(&project_dir),
-            vec![source.path().to_string_lossy().into_owned()],
-            Vec::new(),
-            ProviderImportOverrides::default(),
-        );
-        assert!(matches!(outcome, Err(AppError::Cancelled(_))));
-        assert_eq!(
-            database
-                .active_provider_dataset_id("project")
+        for (stage, completed) in [("events", 0), ("archive", 1)] {
+            let cancellation = ProviderImportCancellation::default();
+            let outcome = import_provider_bundle_blocking(
+                &database,
+                &cancellation,
+                &|progress| {
+                    if progress.stage == stage && progress.completed == completed {
+                        let _ = cancellation.cancel(&progress.dataset_id);
+                    }
+                },
+                test_project(&project_dir),
+                vec![source.path().to_string_lossy().into_owned()],
+                Vec::new(),
+                ProviderImportOverrides::default(),
+            );
+            assert!(matches!(outcome, Err(AppError::Cancelled(_))));
+            assert_eq!(
+                database
+                    .active_provider_dataset_id("project")
+                    .unwrap()
+                    .as_deref(),
+                Some(first.as_str())
+            );
+            assert_eq!(std::fs::read(&first_zip).unwrap(), original_bytes);
+            assert!(datasets_dir.join(&first).join("exports").is_dir());
+            // No leftover UUID directory from the cancelled attempt.
+            let dirs: Vec<_> = std::fs::read_dir(&datasets_dir)
                 .unwrap()
-                .as_deref(),
-            Some(first.as_str())
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(dirs, vec![first.clone()]);
+        }
+    }
+
+    /// The archive is written beside the import, so its error arrives after
+    /// the rows are staged. It must still keep the dataset from going live.
+    #[test]
+    fn an_import_whose_sources_cannot_be_archived_never_becomes_active() {
+        let source = tempdir().unwrap();
+        let csv = source.path().join("tracking.csv");
+        let mut rows = "frame,timestamp,home_1_x,home_1_y,away_1_x,away_1_y\n".to_string();
+        for frame in 0..50 {
+            let seconds = f64::from(frame) * 0.04;
+            writeln!(rows, "{frame},{seconds:.2},-10.0,1.0,10.0,2.0").unwrap();
+        }
+        std::fs::write(&csv, rows).unwrap();
+        let project = tempdir().unwrap();
+        let project_dir = project.path().canonicalize().unwrap();
+        let database = DuckDb::new();
+        database
+            .connect(project_dir.join("project-tracking.duckdb"))
+            .unwrap();
+        database.init_schema().unwrap();
+        let import = || {
+            import_provider_bundle_blocking(
+                &database,
+                &ProviderImportCancellation::default(),
+                &|_| {},
+                test_project(&project_dir),
+                vec![csv.to_string_lossy().into_owned()],
+                Vec::new(),
+                ProviderImportOverrides::default(),
+            )
+        };
+
+        // A file where the archive folder belongs makes archiving fail.
+        std::fs::write(project_dir.join("provider-data"), "").unwrap();
+        assert!(matches!(import(), Err(AppError::Io(_))));
+        assert_eq!(
+            database.active_provider_dataset_id("project").unwrap(),
+            None
         );
-        assert_eq!(std::fs::read(&first_zip).unwrap(), original_bytes);
-        assert!(datasets_dir.join(&first).join("exports").is_dir());
-        // No leftover UUID directory from the cancelled attempt.
-        let dirs: Vec<_> = std::fs::read_dir(&datasets_dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(dirs, vec![first]);
+        assert!(database.all_provider_dataset_ids().unwrap().is_empty());
+
+        // The same import succeeds once the folder can be made, and its record
+        // names the archive and lists the source.
+        std::fs::remove_file(project_dir.join("provider-data")).unwrap();
+        assert!(import().unwrap().imported);
+        let records = database.list_provider_datasets("project").unwrap();
+        assert_eq!(records.len(), 1);
+        let stored = records[0].archive_path.as_deref().unwrap();
+        assert!(project_dir.join(stored).is_file());
+        let fingerprint = super::provider_bundle_fingerprint(&records[0].manifest_json).unwrap();
+        assert_eq!(fingerprint.len(), 1);
+        assert_eq!(fingerprint[0].0, "tracking.csv");
     }
 
     /// Match XML + TGV keeps its direct period-clock links for every event

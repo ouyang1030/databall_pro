@@ -1007,6 +1007,66 @@ fn csv_import_datasets_stay_readable_without_recorded_pitch_dimensions() {
     );
 }
 
+/// Player rows are handed over as columns by position, so a column built in the
+/// wrong place would be stored under another name without an error.
+#[test]
+fn a_frame_batch_stores_every_player_value_in_its_own_column() {
+    let db = DuckDb::new();
+    db.connect(":memory:").unwrap();
+    db.init_schema().unwrap();
+    let player =
+        |player_id: &str, team_id: &str, jersey, is_goalkeeper, x, y| ProviderPlayerSample {
+            player_id: player_id.to_string(),
+            team_id: team_id.to_string(),
+            jersey,
+            is_goalkeeper,
+            x,
+            y,
+        };
+    let mut frames = [frame(7, 280), frame(8, 320), frame(9, 360)];
+    frames[0].provider_frame_id = "source-7".to_string();
+    frames[0].timestamp_ms = 1_280;
+    frames[0].period_id = 2;
+    frames[0].players = vec![
+        player("p1", "home", Some(1), true, -50.5, 0.25),
+        player("p2", "away", None, false, 12.0, -30.75),
+    ];
+    // A gap-fill frame has no players, and a whole batch may have none.
+    frames[1].players = Vec::new();
+    frames[2].players = Vec::new();
+    db.append_provider_frames("project", "dataset", &frames[..2])
+        .unwrap();
+    db.append_provider_frames("project", "dataset", &frames[2..])
+        .unwrap();
+
+    let rows = db
+        .with_conn(|conn| {
+            let mut statement = conn
+                .prepare(
+                    "SELECT concat_ws('|', project_id, dataset_id, frame_id, provider_frame_id,
+                                      timestamp_ms, period_id, period_time_ms, player_id, team_id,
+                                      COALESCE(CAST(jersey AS VARCHAR), 'none'),
+                                      is_goalkeeper, x, y)
+                       FROM provider_tracking_frames ORDER BY player_id",
+                )
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| AppError::Database(error.to_string()))?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(rows)
+        })
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            "project|dataset|7|source-7|1280|2|280|p1|home|1|true|-50.5|0.25",
+            "project|dataset|7|source-7|1280|2|280|p2|away|none|false|12.0|-30.75",
+        ]
+    );
+}
+
 /// A batch writes frame metadata, player rows and ball rows separately. If
 /// a later table rejects a row the earlier ones must not survive, otherwise
 /// quality and synchronization run over frames whose players are missing.

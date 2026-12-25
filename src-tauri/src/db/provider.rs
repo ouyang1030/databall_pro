@@ -6,8 +6,13 @@ use crate::models::{
     ProviderPlayerMetadata, ProviderRosterEntry, ProviderTeamMetadata, RawProviderEvent,
     DATABALLPRO_PROFILE, PROVIDER_NORMALIZATION_VERSION,
 };
+use duckdb::arrow::array::{
+    ArrayRef, BooleanArray, Float64Array, Int32Array, Int64Array, StringArray,
+};
+use duckdb::arrow::record_batch::RecordBatch;
 use duckdb::OptionalExt;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::duckdb::DuckDb;
 
@@ -45,6 +50,83 @@ pub struct ProviderDatasetRecord {
     pub status: String,
     pub archive_path: Option<String>,
     pub manifest_json: String,
+}
+
+/// One batch's rows of `provider_tracking_frames`, column by column in the
+/// table's order, or `None` when no frame has a player.
+///
+/// The table has one row per player per frame, so it is the only one whose
+/// rows are worth handing to DuckDB as columns: value by value they took half
+/// of an import without compiler optimization.
+fn player_columns(
+    project_id: &str,
+    dataset_id: &str,
+    frames: &[ProviderFrameSample],
+) -> AppResult<Option<RecordBatch>> {
+    let rows = frames
+        .iter()
+        .flat_map(|frame| frame.players.iter().map(move |player| (frame, player)))
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    fn text<'a>(values: impl Iterator<Item = &'a str>) -> ArrayRef {
+        Arc::new(StringArray::from_iter_values(values))
+    }
+    fn whole(values: impl Iterator<Item = i64>) -> ArrayRef {
+        Arc::new(Int64Array::from_iter_values(values))
+    }
+    fn metres(values: impl Iterator<Item = f64>) -> ArrayRef {
+        Arc::new(Float64Array::from_iter_values(values))
+    }
+    let period_ids = rows.iter().map(|(frame, _)| frame.period_id);
+    let jerseys = rows.iter().map(|(_, player)| player.jersey);
+    let goalkeepers = rows.iter().map(|(_, player)| Some(player.is_goalkeeper));
+    let columns: [(&str, ArrayRef); 13] = [
+        ("project_id", text(rows.iter().map(|_| project_id))),
+        ("dataset_id", text(rows.iter().map(|_| dataset_id))),
+        (
+            "frame_id",
+            whole(rows.iter().map(|(frame, _)| frame.frame_id)),
+        ),
+        (
+            "provider_frame_id",
+            text(
+                rows.iter()
+                    .map(|(frame, _)| frame.provider_frame_id.as_str()),
+            ),
+        ),
+        (
+            "timestamp_ms",
+            whole(rows.iter().map(|(frame, _)| frame.timestamp_ms)),
+        ),
+        (
+            "period_id",
+            Arc::new(Int32Array::from_iter_values(period_ids)),
+        ),
+        (
+            "period_time_ms",
+            whole(rows.iter().map(|(frame, _)| frame.period_time_ms)),
+        ),
+        (
+            "player_id",
+            text(rows.iter().map(|(_, player)| player.player_id.as_str())),
+        ),
+        (
+            "team_id",
+            text(rows.iter().map(|(_, player)| player.team_id.as_str())),
+        ),
+        ("jersey", Arc::new(jerseys.collect::<Int32Array>())),
+        (
+            "is_goalkeeper",
+            Arc::new(goalkeepers.collect::<BooleanArray>()),
+        ),
+        ("x", metres(rows.iter().map(|(_, player)| player.x))),
+        ("y", metres(rows.iter().map(|(_, player)| player.y))),
+    ];
+    RecordBatch::try_from_iter(columns)
+        .map(Some)
+        .map_err(|error| AppError::Database(error.to_string()))
 }
 
 impl DuckDb {
@@ -503,31 +585,13 @@ impl DuckDb {
                     .map_err(|e| AppError::Database(e.to_string()))?;
             }
 
-            {
+            if let Some(players) = player_columns(project_id, dataset_id, frames)? {
                 let mut appender = tx
                     .appender("provider_tracking_frames")
                     .map_err(|e| AppError::Database(e.to_string()))?;
-                for frame in frames {
-                    for player in &frame.players {
-                        appender
-                            .append_row(duckdb::params![
-                                project_id,
-                                dataset_id,
-                                frame.frame_id,
-                                frame.provider_frame_id,
-                                frame.timestamp_ms,
-                                frame.period_id,
-                                frame.period_time_ms,
-                                player.player_id,
-                                player.team_id,
-                                player.jersey,
-                                player.is_goalkeeper,
-                                player.x,
-                                player.y
-                            ])
-                            .map_err(|e| AppError::Database(e.to_string()))?;
-                    }
-                }
+                appender
+                    .append_record_batch(players)
+                    .map_err(|e| AppError::Database(e.to_string()))?;
                 appender
                     .flush()
                     .map_err(|e| AppError::Database(e.to_string()))?;
@@ -1151,6 +1215,26 @@ impl DuckDb {
                 .collect::<Result<HashSet<String>, _>>()
                 .map_err(|error| AppError::Database(error.to_string()))?;
             Ok(ids)
+        })
+    }
+
+    /// Store where a staged dataset's sources are archived, and their manifest.
+    pub fn record_provider_dataset_archive(
+        &self,
+        project_id: &str,
+        dataset_id: &str,
+        archive_path: &str,
+        manifest_json: &str,
+    ) -> AppResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE provider_datasets
+                    SET archive_path = ?, manifest_json = ?
+                  WHERE project_id = ? AND dataset_id = ?",
+                duckdb::params![archive_path, manifest_json, project_id, dataset_id],
+            )
+            .map_err(|error| AppError::Database(error.to_string()))?;
+            Ok(())
         })
     }
 

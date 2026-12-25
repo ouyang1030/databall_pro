@@ -158,8 +158,7 @@ hold the detail behind that comparison.
 ```
 Provider selection
   → content probe and preflight
-  → compressed byte-preserving source archive
-  → source SHA-256 recorded while archiving
+  → compressed byte-preserving source archive, written beside the next steps
   → lossless raw-event retention
   → canonical event normalization
   → batched tracking and ball staging
@@ -167,6 +166,7 @@ Provider selection
   → event/frame synchronization
   → versioned tracking/event conversion
   → dataset-scoped CSV validation
+  → archive finished, its path and source SHA-256 recorded
   → validation and atomic activation
   → project-root CSV publication
 ```
@@ -610,8 +610,8 @@ period-clock deltas, accepts only 100 ms or 40 ms, and rejects a filename
 10/25 FPS hint that conflicts with measured clocks.
 
 The import overlay exposes a cancel action after the importer emits its staged
-`dataset_id`. Cancellation is checked between archive/parse/normalize stages
-and for every tracking batch. Immediately before activation the importer
+`dataset_id`. Cancellation is checked between parse/normalize stages, for every
+tracking batch and while the sources are archived. Immediately before activation the importer
 atomically closes the cancellation window; a request accepted before that
 point discards only the staged provider rows and this attempt's archive. The
 previous active provider dataset, project video, and every AI row/checkpoint

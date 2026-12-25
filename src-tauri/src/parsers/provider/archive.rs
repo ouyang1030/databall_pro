@@ -5,6 +5,7 @@
 //! is what a later reprocessing run reads and verifies.
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Canonical identity of a bundle's source bytes: sorted `(name, size_bytes, sha256)`
 /// entries, independent of the order the files were selected.
@@ -92,11 +93,15 @@ pub fn provider_bundle_shape(bundle: &DetectedProviderBundle) -> AppResult<Vec<(
 
 /// Compute the manifest (sizes, encodings, SHA-256 digests) without creating a zip.
 /// Used before archiving so a re-import of identical source files can reuse an
-/// existing archive instead of compressing another copy.
-pub fn hash_provider_bundle(bundle: &DetectedProviderBundle) -> AppResult<String> {
+/// existing archive instead of compressing another copy. Stops with an error
+/// once `cancelled` is set, as `archive_provider_bundle` does.
+pub fn hash_provider_bundle(
+    bundle: &DetectedProviderBundle,
+    cancelled: &AtomicBool,
+) -> AppResult<String> {
     let mut manifest = Vec::with_capacity(bundle.files.len());
     for (source, name) in bundle.files.iter().zip(archive_names(&bundle.files)?) {
-        let mut source_file = HashingReader::new(File::open(source)?);
+        let mut source_file = HashingReader::new(File::open(source)?, cancelled);
         std::io::copy(&mut source_file, &mut std::io::sink())?;
         let (size_bytes, hash) = source_file.finish();
         manifest.push(manifest_file_entry(source, name, size_bytes, hash)?);
@@ -141,9 +146,25 @@ pub fn is_valid_zip_archive(path: &Path, expected_files: usize) -> bool {
     zip_entry_count(path) == Some(expected_files)
 }
 
+/// Zip a bundle's files at `archive_path` and return their manifest. Stops with
+/// an error once `cancelled` is set; an archive that was not completed is
+/// removed, because `ZipWriter` closes it into a readable zip when dropped.
 pub fn archive_provider_bundle(
     bundle: &DetectedProviderBundle,
     archive_path: &Path,
+    cancelled: &AtomicBool,
+) -> AppResult<String> {
+    let written = write_archive(bundle, archive_path, cancelled);
+    if written.is_err() {
+        let _ = fs::remove_file(archive_path);
+    }
+    written
+}
+
+fn write_archive(
+    bundle: &DetectedProviderBundle,
+    archive_path: &Path,
+    cancelled: &AtomicBool,
 ) -> AppResult<String> {
     if let Some(parent) = archive_path.parent() {
         fs::create_dir_all(parent)?;
@@ -155,7 +176,7 @@ pub fn archive_provider_bundle(
     for (source, name) in bundle.files.iter().zip(archive_names(&bundle.files)?) {
         zip.start_file(&name, options)
             .map_err(|e| AppError::Io(e.to_string()))?;
-        let mut source_file = HashingReader::new(File::open(source)?);
+        let mut source_file = HashingReader::new(File::open(source)?, cancelled);
         std::io::copy(&mut source_file, &mut zip)?;
         let (size_bytes, hash) = source_file.finish();
         manifest.push(manifest_file_entry(source, name, size_bytes, hash)?);
@@ -187,18 +208,20 @@ pub(super) fn source_encoding(path: &Path) -> AppResult<&'static str> {
     }
 }
 
-struct HashingReader<R> {
+struct HashingReader<'a, R> {
     inner: R,
     hasher: Sha256,
     bytes_read: u64,
+    cancelled: &'a AtomicBool,
 }
 
-impl<R> HashingReader<R> {
-    fn new(inner: R) -> Self {
+impl<'a, R> HashingReader<'a, R> {
+    fn new(inner: R, cancelled: &'a AtomicBool) -> Self {
         Self {
             inner,
             hasher: Sha256::new(),
             bytes_read: 0,
+            cancelled,
         }
     }
 
@@ -207,8 +230,12 @@ impl<R> HashingReader<R> {
     }
 }
 
-impl<R: Read> Read for HashingReader<R> {
+impl<R: Read> Read for HashingReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        // Not `ErrorKind::Interrupted`: `io::copy` retries that one.
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("Provider archiving was cancelled"));
+        }
         let read = self.inner.read(buffer)?;
         self.hasher.update(&buffer[..read]);
         self.bytes_read += read as u64;
@@ -228,11 +255,12 @@ mod tests {
         fs::write(&source, "frame_id,timestamp,player_id,x,y\n").unwrap();
         let bundle = detect_provider_bundle(std::slice::from_ref(&source)).unwrap();
         let archive = directory.path().join("sources.zip");
-        let manifest = archive_provider_bundle(&bundle, &archive).unwrap();
+        let running = AtomicBool::new(false);
+        let manifest = archive_provider_bundle(&bundle, &archive, &running).unwrap();
         assert!(archive.is_file());
         assert!(manifest.contains("\"normalization_ruleset\":\"databallpro\""));
         assert!(manifest.contains("\"sha256\""));
-        assert_eq!(hash_provider_bundle(&bundle).unwrap(), manifest);
+        assert_eq!(hash_provider_bundle(&bundle, &running).unwrap(), manifest);
         assert!(is_valid_zip_archive(&archive, 1));
         assert!(!is_valid_zip_archive(&archive, 2));
 
@@ -246,6 +274,19 @@ mod tests {
                 .map(|(name, size, _)| (name, size))
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_cancelled_archive_stops_and_leaves_no_file() {
+        let directory = tempdir().unwrap();
+        let source = directory.path().join("tracking.csv");
+        fs::write(&source, "frame_id,timestamp,player_id,x,y\n").unwrap();
+        let bundle = detect_provider_bundle(std::slice::from_ref(&source)).unwrap();
+        let archive = directory.path().join("sources.zip");
+        let cancelled = AtomicBool::new(true);
+        assert!(archive_provider_bundle(&bundle, &archive, &cancelled).is_err());
+        assert!(!archive.exists());
+        assert!(hash_provider_bundle(&bundle, &cancelled).is_err());
     }
 
     #[test]
@@ -266,9 +307,10 @@ mod tests {
             .collect();
 
         let archive = directory.path().join("sources.zip");
-        let manifest = archive_provider_bundle(&bundle, &archive).unwrap();
+        let running = AtomicBool::new(false);
+        let manifest = archive_provider_bundle(&bundle, &archive, &running).unwrap();
         assert!(is_valid_zip_archive(&archive, 3));
-        assert_eq!(hash_provider_bundle(&bundle).unwrap(), manifest);
+        assert_eq!(hash_provider_bundle(&bundle, &running).unwrap(), manifest);
         let names = provider_bundle_fingerprint(&manifest)
             .unwrap()
             .into_iter()
