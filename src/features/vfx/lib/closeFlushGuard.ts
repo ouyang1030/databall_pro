@@ -42,7 +42,11 @@ export function installCloseFlushGuard(
 
     try {
       await flush()
-      await runCloseTasks()
+      if (closeTasks.size > 0) {
+        await runCloseTasks()
+        // A final edit can arrive while a long export is cancelling.
+        await flush()
+      }
       await window.destroy()
     } catch (error) {
       closeInProgress = false

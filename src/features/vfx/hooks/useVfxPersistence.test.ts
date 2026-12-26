@@ -15,6 +15,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, renderHook } from '@testing-library/react'
+import { ask } from '@tauri-apps/plugin-dialog'
+import { toast } from 'sonner'
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({ ask: vi.fn() }))
+vi.mock('sonner', () => ({
+  toast: { error: vi.fn(), warning: vi.fn(), dismiss: vi.fn() },
+}))
 
 const windowMocks = vi.hoisted(() => ({
   closeHandler: null as
@@ -282,6 +289,57 @@ describe('useVfxPersistence — load + autosave + delete flow', () => {
     const [, clip, row] = vi.mocked(commands.saveVfxEffect).mock.calls[0]!
     expect(clip).toBe('/p/a.mp4')
     expect(savedEffect(row.payloadJson)).toMatchObject({ width: 7 })
+  })
+
+  it('retains failed changes across clips and retries only against their original paths', async () => {
+    vi.mocked(commands.saveVfxEffect).mockResolvedValueOnce({
+      status: 'error',
+      error: { type: 'Database', message: 'wrong project' },
+    })
+    vi.mocked(ask).mockResolvedValueOnce(false)
+    const { rerender } = renderHook(
+      (path: string) => useVfxPersistence(path, path + '/clip.mp4'),
+      { initialProps: '/A' }
+    )
+    await flush()
+    act(() => useVfxStore.getState().addEffect(arrow('a')))
+    await flush()
+    rerender('/B')
+    await flush()
+    await windowMocks.closeHandler?.({ preventDefault: vi.fn() })
+    expect(windowMocks.destroy).not.toHaveBeenCalled()
+    const action = vi.mocked(toast.error).mock.calls.at(-1)?.[1]?.action
+    if (!action || typeof action !== 'object' || !('onClick' in action))
+      throw new Error('Missing retry')
+    action.onClick({} as never)
+    await flush()
+    expect(commands.saveVfxEffect).toHaveBeenLastCalledWith(
+      '/A',
+      '/A/clip.mp4',
+      expect.objectContaining({ id: 'a' })
+    )
+    await windowMocks.closeHandler?.({ preventDefault: vi.fn() })
+    expect(windowMocks.destroy).toHaveBeenCalledOnce()
+  })
+
+  it('requires explicit discard when deletes and holds cannot be saved', async () => {
+    vi.mocked(commands.deleteVfxEffect).mockRejectedValueOnce(
+      new Error('locked')
+    )
+    vi.mocked(commands.saveVfxHolds).mockRejectedValueOnce(new Error('locked'))
+    vi.mocked(ask).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    renderHook(() => useVfxPersistence('/p', '/p/m.mp4'))
+    await flush()
+    act(() => {
+      useVfxStore.getState().addEffect(arrow('a'), { holdAtMs: 4000 })
+      useVfxStore.getState().removeEffect('a')
+    })
+    await windowMocks.closeHandler?.({ preventDefault: vi.fn() })
+    expect(commands.saveVfxHolds).toHaveBeenCalledOnce()
+    expect(commands.deleteVfxEffect).toHaveBeenCalledOnce()
+    expect(windowMocks.destroy).not.toHaveBeenCalled()
+    await windowMocks.closeHandler?.({ preventDefault: vi.fn() })
+    expect(windowMocks.destroy).toHaveBeenCalledOnce()
   })
 
   it('waits for the final pending write before allowing the window to close', async () => {

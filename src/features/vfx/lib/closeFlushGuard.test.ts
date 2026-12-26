@@ -125,12 +125,14 @@ describe('installCloseFlushGuard', () => {
       }),
       destroy,
     }
-    await installCloseFlushGuard(window, async () => undefined)
+    const flush = vi.fn(async () => undefined)
+    await installCloseFlushGuard(window, flush)
 
     const closing = handler.current?.({ preventDefault: vi.fn() })
     expect(destroy).not.toHaveBeenCalled()
     cancelled.resolve(undefined)
     await closing
+    expect(flush).toHaveBeenCalledTimes(2)
     expect(destroy).toHaveBeenCalledOnce()
     disposeTask()
   })

@@ -407,7 +407,10 @@ switch, so navigation cannot redirect or drop the last edit. Telestration-window
 close is a stronger persistence boundary: writes are serialized per clip, and
 `closeFlushGuard` prevents the Tauri close request, awaits pending and already
 in-flight saves, deletes, clears and hold writes (including old-clip writes),
-then awaits active export cancellation before destroying the webview directly.
+then waits for active export cancellation and flushes any edits made during
+cancellation. A failed operation stays associated with the original project,
+clip and item until a retry or a newer edit succeeds. Closing with unsaved
+changes requires explicit discard. The guard then destroys the webview directly.
 The window capability explicitly grants
 destroy; this avoids re-entering `CloseRequested` through a second `close()`
 call. Native process shutdown runs from the main window's `Destroyed` event, so

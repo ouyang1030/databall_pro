@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { toast } from 'sonner'
+import { ask } from '@tauri-apps/plugin-dialog'
 
 import i18n from '@/i18n/config'
 import { commands } from '@/lib/tauri-bindings'
@@ -60,13 +61,18 @@ function isEmptyHoldsPayload(raw: unknown): boolean {
  *      to erase a clip.
  *   4. Holds are only written after they loaded. A failed holds load keeps
  *      the effects' `holdId`s and leaves the stored holds alone.
- *   5. Write failures log and the UI keeps working on the in-memory copy, so
+ *   5. Write failures stay retryable until confirmed or discarded, so
  *      a transient SQLite lock can't lose the analyst's work mid-session.
  */
 export function useVfxPersistence(
   projectPath: string | null,
   clipPath: string | null
 ) {
+  // Keep the latest intent per clip/item across clip switches. An older
+  // request completing late cannot acknowledge a newer edit or deletion.
+  const unconfirmed = useRef(
+    new Map<string, { clip: string; retry: () => Promise<void> }>()
+  )
   const initialLoadCompleteRef = useRef(false)
   /** False until this clip's holds loaded; holds are never written blind. */
   const holdsWritableRef = useRef(false)
@@ -80,6 +86,18 @@ export function useVfxPersistence(
       async () => {
         await flushPendingRef.current()
         await waitForPendingVfxWrites()
+        if (unconfirmed.current.size === 0) return
+        const discard = await ask(
+          i18n.t('telestration.vfx.persistence.discard'),
+          {
+            kind: 'warning',
+            okLabel: i18n.t('telestration.vfx.persistence.discardAction'),
+            cancelLabel: i18n.t('common.cancel'),
+          }
+        )
+        if (!discard) throw new Error('Unsaved drawings or holds')
+        unconfirmed.current.clear()
+        toast.dismiss('vfx-unsaved')
       },
       error => logger.warn('[vfx] close flush failed', { error })
     )
@@ -112,7 +130,16 @@ export function useVfxPersistence(
       try {
         // Edits to this clip may still be queued from the instance that was
         // showing it a moment ago; read what they leave behind, not before.
-        await waitForClipWrites(clipWriteKey(projectPath, clipPath))
+        const key = clipWriteKey(projectPath, clipPath)
+        await waitForClipWrites(key)
+        if (cancelled) return
+        const outstanding = () =>
+          [...unconfirmed.current.values()].filter(item => item.clip === key)
+        if (outstanding().length) {
+          await Promise.all(outstanding().map(item => item.retry()))
+          if (outstanding().length)
+            throw new Error('Pending writes could not be restored')
+        }
         if (cancelled) return
         const result = await commands.listVfxEffects(projectPath, clipPath)
         if (cancelled) return
@@ -265,39 +292,48 @@ export function useVfxPersistence(
     const pendingUpdates = new Map<string, VfxEffect>()
 
     const clipKey = clipWriteKey(projectPath, clipPath)
-    const enqueueWrite = (operation: () => Promise<void>) =>
-      enqueueClipWrite(clipKey, operation)
+    const enqueueWrite = (
+      item: string,
+      operation: () => ReturnType<typeof commands.saveVfxEffect>
+    ) => {
+      const key = JSON.stringify([clipKey, item])
+      const retry = () =>
+        enqueueClipWrite(clipKey, async () => {
+          try {
+            const result = await operation()
+            if (result.status === 'error') throw result.error
+            if (unconfirmed.current.get(key)?.retry === retry)
+              unconfirmed.current.delete(key)
+            if (unconfirmed.current.size === 0) toast.dismiss('vfx-unsaved')
+          } catch (error) {
+            logger.warn('[vfx] write failed', { item, clipPath, error })
+            if (unconfirmed.current.get(key)?.retry !== retry) return
+            toast.error(i18n.t('telestration.vfx.persistence.saveFailed'), {
+              id: 'vfx-unsaved',
+              duration: Infinity,
+              action: {
+                label: i18n.t('about.retry'),
+                onClick: () => {
+                  for (const change of unconfirmed.current.values())
+                    void change.retry()
+                },
+              },
+            })
+          }
+        })
+      unconfirmed.current.set(key, { clip: clipKey, retry })
+      return retry()
+    }
 
-    const flushUpdate = (effect: VfxEffect) => {
-      // Never persist what the loader would refuse to read back: that row
-      // would vanish on the next open.
-      if (!parseEffect(effect)) {
-        logger.error('[vfx] refusing to save an effect that fails its schema', {
+    const flushUpdate = (effect: VfxEffect) =>
+      enqueueWrite(`effect:${effect.id}`, () => {
+        if (!parseEffect(effect)) throw new Error('Invalid effect payload')
+        return commands.saveVfxEffect(projectPath, clipPath, {
           id: effect.id,
           kind: effect.kind,
+          payloadJson: serializeEffectPayload(effect),
         })
-        return Promise.resolve()
-      }
-      return enqueueWrite(() =>
-        commands
-          .saveVfxEffect(projectPath, clipPath, {
-            id: effect.id,
-            kind: effect.kind,
-            payloadJson: serializeEffectPayload(effect),
-          })
-          .then(result => {
-            if (result.status !== 'ok') {
-              logger.warn('[vfx] save failed', {
-                id: effect.id,
-                error: result.error,
-              })
-            }
-          })
-          .catch(err =>
-            logger.warn('[vfx] save threw', { id: effect.id, error: err })
-          )
-      )
-    }
+      })
 
     const cancelTimer = (id: string) => {
       const timer = updateTimers.get(id)
@@ -316,19 +352,12 @@ export function useVfxPersistence(
         logger.warn('[vfx] holds not loaded for this clip — not saving them')
         return Promise.resolve()
       }
-      return enqueueWrite(() =>
-        commands
-          .saveVfxHolds(
-            projectPath,
-            clipPath,
-            holds.length > 0 ? serializeHoldsPayload(holds) : null
-          )
-          .then(result => {
-            if (result.status !== 'ok') {
-              logger.warn('[vfx] saveVfxHolds failed', { error: result.error })
-            }
-          })
-          .catch(err => logger.warn('[vfx] saveVfxHolds threw', { error: err }))
+      return enqueueWrite('holds', () =>
+        commands.saveVfxHolds(
+          projectPath,
+          clipPath,
+          holds.length > 0 ? serializeHoldsPayload(holds) : null
+        )
       )
     }
 
@@ -386,23 +415,8 @@ export function useVfxPersistence(
             break
           case 'delete':
             cancelTimer(op.id)
-            void enqueueWrite(() =>
-              commands
-                .deleteVfxEffect(projectPath, clipPath, op.id)
-                .then(result => {
-                  if (result.status !== 'ok') {
-                    logger.warn('[vfx] delete failed', {
-                      id: op.id,
-                      error: result.error,
-                    })
-                  }
-                })
-                .catch(err =>
-                  logger.warn('[vfx] delete threw', {
-                    id: op.id,
-                    error: err,
-                  })
-                )
+            void enqueueWrite(`effect:${op.id}`, () =>
+              commands.deleteVfxEffect(projectPath, clipPath, op.id)
             )
             break
         }
