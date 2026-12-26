@@ -609,6 +609,7 @@
   "video.trim.duration": "Duración del recorte:",
   "video.trim.overwrite": "Sobrescribir el vídeo original",
   "video.trim.overwriteUnavailable": "No disponible: las anotaciones o la sincronización del tracking de este proyecto siguen la línea de tiempo del vídeo actual y dejarían de coincidir. Guarda una copia recortada en su lugar.",
+  "video.trim.mp4Only": "Los recortes se guardan en MP4. Solo se pueden reemplazar originales MP4.",
   "video.trim.trimming": "Recortando...",
   "video.trim.save": "Recortar y guardar",
   "video.trim.replaced": "Vídeo original reemplazado por la versión recortada",

@@ -513,6 +513,7 @@
   "video.trim.duration": "자르기 길이:",
   "video.trim.overwrite": "원본 비디오 덮어쓰기",
   "video.trim.overwriteUnavailable": "사용할 수 없음: 이 프로젝트의 주석 또는 트래킹 동기화가 현재 비디오의 타임라인을 따르므로 덮어쓰면 어긋납니다. 대신 잘라낸 사본을 저장하세요.",
+  "video.trim.mp4Only": "자른 영상은 MP4로 저장됩니다. MP4 원본만 덮어쓸 수 있습니다.",
   "video.trim.trimming": "자르는 중...",
   "video.trim.save": "자르고 저장",
   "video.trim.replaced": "원본 비디오를 잘라낸 버전으로 교체했습니다",

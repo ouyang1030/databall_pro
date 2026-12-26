@@ -513,6 +513,7 @@
   "video.trim.duration": "トリミング時間:",
   "video.trim.overwrite": "元の動画を上書き",
   "video.trim.overwriteUnavailable": "使用できません：このプロジェクトのアノテーションやトラッキング同期は現在の動画のタイムラインに基づいているため、上書きするとずれます。トリミングしたコピーを保存してください。",
+  "video.trim.mp4Only": "トリミング結果は MP4 で保存されます。上書きできるのは MP4 のみです。",
   "video.trim.trimming": "トリミング中...",
   "video.trim.save": "トリミングして保存",
   "video.trim.replaced": "元の動画をトリミング版に置き換えました",

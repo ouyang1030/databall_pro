@@ -339,6 +339,11 @@ impl BurnInJob {
 
         let clip = validate_path(&request.input_path)?;
         let output = validate_parent_path(&request.output_path)?;
+        if output.canonicalize().is_ok_and(|path| path == clip) {
+            return Err(AppError::Validation(
+                "Burn-in export cannot replace the original clip".into(),
+            ));
+        }
         let file_name = output
             .file_name()
             .and_then(|name| name.to_str())
@@ -1661,6 +1666,17 @@ mod tests {
         };
         assert!(!refused(|_| {}));
         assert!(!refused(|request| request.duration_sec = 90.0 * 60.0));
+        assert!(refused(|request| request
+            .output_path
+            .clone_from(&request.input_path)));
+        #[cfg(unix)]
+        {
+            let alias = clip.with_file_name("alias.mp4");
+            std::os::unix::fs::symlink(&clip, &alias).unwrap();
+            let mut request = bench.request(&clip, 25.0, 0.2);
+            request.output_path = alias.to_string_lossy().into_owned();
+            assert!(BurnInJob::plan(&request, bench.ffmpeg.clone(), vec![x264()]).is_err());
+        }
 
         assert!(refused(|request| request.fps = 0.0));
         assert!(refused(|request| request.fps = f64::NAN));

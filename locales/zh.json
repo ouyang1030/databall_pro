@@ -635,6 +635,7 @@
   "video.trim.duration": "裁剪时长：",
   "video.trim.overwrite": "覆盖原视频",
   "video.trim.overwriteUnavailable": "不可用：本项目的标注或追踪同步依赖当前视频的时间轴，覆盖后会错位。请改为另存裁剪副本。",
+  "video.trim.mp4Only": "裁剪后的视频保存为 MP4，仅可覆盖 MP4 原片。",
   "video.trim.trimming": "正在裁剪...",
   "video.trim.save": "裁剪并保存",
   "video.trim.replaced": "已用裁剪版本替换原视频",

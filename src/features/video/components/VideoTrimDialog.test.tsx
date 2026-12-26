@@ -103,8 +103,60 @@ describe('VideoTrimDialog', () => {
     expect(toastMocks.error).toHaveBeenCalledWith(
       'The trimmed video was created, but the original could not be replaced',
       expect.objectContaining({
-        description: expect.stringContaining('/videos/match_temp_'),
+        description: expect.stringContaining('/videos/match_trimmed_'),
       })
+    )
+  })
+
+  it.each([
+    [
+      'new annotation',
+      () =>
+        useAnnotationStore.setState({ annotations: [{ id: 'a' } as never] }),
+    ],
+    ['new tracking', () => useTrackingStore.setState({ hasData: true })],
+    ['unresolved load', () => useTrackingStore.setState({ isLoading: true })],
+    [
+      'project change',
+      () => useProjectStore.getState().setCurrentProject(null),
+    ],
+    ['new revision', () => usePlaybackStore.getState().refreshVideoSource()],
+  ] as const)(
+    'keeps the copy after a %s during encoding',
+    async (_, change) => {
+      let finish!: () => void
+      vi.mocked(commands.trimVideo).mockImplementationOnce(async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+        return { status: 'ok', data: '/videos/copy.mp4' }
+      })
+      render(<VideoTrimDialog open onOpenChange={vi.fn()} />)
+      fireEvent.click(await screen.findByRole('checkbox'))
+      fireEvent.click(screen.getByRole('button', { name: 'Trim & Save' }))
+      await waitFor(() => expect(commands.trimVideo).toHaveBeenCalledOnce())
+      act(() => {
+        change()
+        finish()
+      })
+      await waitFor(() => expect(toastMocks.error).toHaveBeenCalledOnce())
+      expect(commands.replaceFile).not.toHaveBeenCalled()
+    }
+  )
+
+  it('only offers MP4 copies for WebM input', async () => {
+    useProjectStore.getState().setCurrentProject({
+      ...useProjectStore.getState().currentProject!,
+      videoPath: '/videos/match.webm',
+    })
+    vi.mocked(extname).mockResolvedValue('webm')
+    vi.mocked(basename).mockResolvedValue('match.webm')
+    render(<VideoTrimDialog open onOpenChange={vi.fn()} />)
+    expect(await screen.findByRole('checkbox')).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Trim & Save' }))
+    await waitFor(() => expect(commands.trimVideo).toHaveBeenCalledOnce())
+    expect(vi.mocked(commands.trimVideo).mock.calls[0]?.[3]).toMatch(
+      /match_trimmed_\d+\.mp4$/
     )
   })
 

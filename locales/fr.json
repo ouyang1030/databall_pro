@@ -609,6 +609,7 @@
   "video.trim.duration": "Durée du découpage :",
   "video.trim.overwrite": "Écraser la vidéo d’origine",
   "video.trim.overwriteUnavailable": "Indisponible : les annotations ou la synchronisation du tracking de ce projet suivent la timeline de la vidéo actuelle et ne correspondraient plus. Enregistrez plutôt une copie découpée.",
+  "video.trim.mp4Only": "Les extraits sont enregistrés en MP4. Seuls les originaux MP4 peuvent être remplacés.",
   "video.trim.trimming": "Découpage en cours...",
   "video.trim.save": "Découper et enregistrer",
   "video.trim.replaced": "Vidéo d’origine remplacée par la version découpée",

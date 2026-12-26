@@ -614,6 +614,7 @@
   "video.trim.duration": "Schnittdauer:",
   "video.trim.overwrite": "Originalvideo überschreiben",
   "video.trim.overwriteUnavailable": "Nicht verfügbar: Die Annotationen oder die Tracking-Synchronisation dieses Projekts folgen der Zeitachse des aktuellen Videos und würden danach nicht mehr passen. Speichere stattdessen eine zugeschnittene Kopie.",
+  "video.trim.mp4Only": "Zuschnitte werden als MP4 gespeichert. Nur MP4-Dateien lassen sich ersetzen.",
   "video.trim.trimming": "Wird zugeschnitten...",
   "video.trim.save": "Zuschneiden und speichern",
   "video.trim.replaced": "Originalvideo durch die zugeschnittene Version ersetzt",

@@ -21,7 +21,11 @@ import { basename, dirname, extname, join } from '@tauri-apps/api/path'
 import { useTranslation } from 'react-i18next'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import { useProjectStore } from '@/shared/stores/projectStore'
+import {
+  captureProjectGuard,
+  useProjectStore,
+} from '@/shared/stores/projectStore'
+import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { commands } from '@/lib/tauri-bindings'
 import { toast } from 'sonner'
@@ -93,6 +97,21 @@ function parseTimecode(timecode: string): number | null {
   )
 }
 
+function annotationRisk(state: ReturnType<typeof useAnnotationStore.getState>) {
+  return state.annotations.length > 0 || state.isLoading || !!state.error
+}
+
+function trackingRisk(state: ReturnType<typeof useTrackingStore.getState>) {
+  return (
+    state.hasData ||
+    state.syncOffset !== 0 ||
+    state.driftRate !== 1 ||
+    state.isLoading ||
+    state.isImporting ||
+    !!state.error
+  )
+}
+
 export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   const { t } = useTranslation()
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -100,13 +119,15 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   // Annotations are frame numbers and tracking sync is an offset on this
   // video's timeline. A replacement starting at the in point would shift the
   // video under all of them, and nothing moves them along; a copy is safe.
-  const hasAnnotations = useAnnotationStore(
-    state => state.annotations.length > 0
-  )
-  const hasTracking = useTrackingStore(
-    state => state.hasData || state.syncOffset !== 0 || state.driftRate !== 1
-  )
-  const canOverwrite = !hasAnnotations && !hasTracking
+  const hasAnnotations = useAnnotationStore(annotationRisk)
+  const hasTracking = useTrackingStore(trackingRisk)
+  const writingTag = useCodeWindowBridgeStore(state => state.busy)
+  const isMp4 =
+    currentProject?.videoPath?.toLowerCase().endsWith('.mp4') ?? false
+  const canOverwrite = isMp4 && !hasAnnotations && !hasTracking && !writingTag
+  const overwriteReason = isMp4
+    ? t('video.trim.overwriteUnavailable')
+    : t('video.trim.mp4Only')
 
   const [inPoint, setInPoint] = useState(0)
   const [outPoint, setOutPoint] = useState(0)
@@ -122,6 +143,10 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   const initializedVideoRef = useRef<string | null>(null)
 
   const videoPath = currentProject?.videoPath
+  const epoch = useProjectStore(state => state.projectEpoch)
+  useEffect(() => {
+    setOverwriteOriginal(false)
+  }, [open, videoPath, epoch])
 
   // Resolve the source through the local media server, the same way
   // VideoPanel does. `convertFileSrc` hands the webview a whole match video
@@ -298,6 +323,12 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
     setIsTrimming(true)
     try {
       const inputPath = currentProject.videoPath
+      const inProject = captureProjectGuard()
+      const revision = usePlaybackStore.getState().videoRevision
+      const sameVideo = () =>
+        inProject() &&
+        useProjectStore.getState().currentProject?.videoPath === inputPath &&
+        usePlaybackStore.getState().videoRevision === revision
       const dir = await dirname(inputPath)
       const extension = await extname(inputPath)
       const fileName = await basename(inputPath)
@@ -306,12 +337,10 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
         dottedExtension && fileName.endsWith(dottedExtension)
           ? fileName.slice(0, -dottedExtension.length)
           : fileName
-      const outputExtension = dottedExtension || '.mp4'
       const overwrite = overwriteOriginal && canOverwrite
-      const suffix = overwrite ? 'temp' : 'trimmed'
       const outputPath = await join(
         dir,
-        `${baseName}_${suffix}_${Date.now()}${outputExtension}`
+        `${baseName}_trimmed_${Date.now()}.mp4`
       )
 
       const result = await commands.trimVideo(
@@ -322,6 +351,20 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
       )
 
       if (result.status === 'ok') {
+        // A tag, a completed load or a project switch can invalidate the
+        // original choice during encoding. Keep the finished copy in that case.
+        if (
+          overwrite &&
+          (!sameVideo() ||
+            annotationRisk(useAnnotationStore.getState()) ||
+            trackingRisk(useTrackingStore.getState()) ||
+            useCodeWindowBridgeStore.getState().busy)
+        ) {
+          toast.error(t('video.trim.replaceFailed'), {
+            description: t('video.trim.temporarySaved', { path: outputPath }),
+          })
+          return
+        }
         if (overwrite) {
           const replaceResult = await commands.replaceFile(
             outputPath,
@@ -339,7 +382,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
             })
             return
           }
-          usePlaybackStore.getState().refreshVideoSource()
+          if (sameVideo()) usePlaybackStore.getState().refreshVideoSource()
           toast.success(t('video.trim.replaced'))
         } else {
           toast.success(t('video.trim.saved'), {
@@ -364,7 +407,7 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
   const trimDuration = outPoint - inPoint
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={isTrimming ? undefined : onOpenChange}>
       <DialogContent className="max-w-2xl" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -502,16 +545,12 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
           </div>
 
           {/* Overwrite option */}
-          <div
-            title={
-              canOverwrite ? undefined : t('video.trim.overwriteUnavailable')
-            }
-          >
+          <div title={canOverwrite ? undefined : overwriteReason}>
             <div className="flex items-center space-x-2">
               <Checkbox
                 id="overwrite"
                 checked={overwriteOriginal && canOverwrite}
-                disabled={!canOverwrite}
+                disabled={!canOverwrite || isTrimming}
                 aria-describedby={
                   canOverwrite ? undefined : 'overwrite-unavailable'
                 }
@@ -528,14 +567,18 @@ export function VideoTrimDialog({ open, onOpenChange }: VideoTrimDialogProps) {
             </div>
             {!canOverwrite && (
               <p id="overwrite-unavailable" className="sr-only">
-                {t('video.trim.overwriteUnavailable')}
+                {overwriteReason}
               </p>
             )}
           </div>
         </div>
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button
+            variant="outline"
+            disabled={isTrimming}
+            onClick={() => onOpenChange(false)}
+          >
             {t('common.cancel')}
           </Button>
           <Button
