@@ -14,7 +14,10 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { useProjectStore } from '@/shared/stores/projectStore'
-import { useLiveStore } from '@/shared/stores/liveStore'
+import {
+  stopLiveCaptureIfActive,
+  useLiveStore,
+} from '@/shared/stores/liveStore'
 import { useCreateProject } from '../hooks/useCreateProject'
 import { ProjectLocationField } from './ProjectLocationField'
 import { getPlatform } from '@/hooks/use-platform'
@@ -24,7 +27,6 @@ import { WEB_PLAYER_STREAM_DETECTED_EVENT } from '@/lib/events'
 import { useDeviceDiscovery } from '../hooks/useDeviceDiscovery'
 import { useLivePreview } from '../hooks/useLivePreview'
 import { mkdir } from '@tauri-apps/plugin-fs'
-import { logger } from '@/lib/logger'
 
 type SourceTab = 'web' | 'network' | 'device'
 
@@ -241,6 +243,10 @@ export function NewLiveProjectDialog() {
 
   const handleCreateAndStart = async () => {
     if (!name.trim() || !projectDir) return
+    if (useLiveStore.getState().status !== 'idle') {
+      setError(t('newLiveProject.error.alreadyRunning'))
+      return
+    }
 
     setIsStartingCapture(true)
     setError(null)
@@ -294,36 +300,42 @@ export function NewLiveProjectDialog() {
     // Tracks whether FFmpeg is already running. If a later step (createProject)
     // fails, we must tell the backend to stop — otherwise the camera keeps
     // recording with no UI to control it.
-    let captureStarted = false
+    let startedPath: string | null = null
     const rollBackCapture = async () => {
-      if (captureStarted) {
-        try {
-          await commands.stopLiveCapture()
-        } catch (stopErr) {
-          logger.warn('Failed to stop capture after error', { error: stopErr })
-        }
+      const live = useLiveStore.getState()
+      if (startedPath && live.recordingPath === startedPath) {
+        await stopLiveCaptureIfActive()
+      } else if (
+        !startedPath &&
+        live.status === 'starting' &&
+        !live.recordingPath
+      ) {
+        live.reset()
       }
-      useLiveStore.getState().reset()
     }
 
     try {
+      useLiveStore.getState().setStatus('starting')
       // 1. Create the project directory if it doesn't exist
       await mkdir(projectDir, { recursive: true })
 
       // 2. Start Live Capture natively
-      useLiveStore.getState().setStatus('starting')
       const captureResult = await commands.startLiveCapture(source, outputPath)
 
       if (captureResult.status !== 'ok') {
         throw new Error(captureResult.error.message)
       }
-      captureStarted = true
-
       // Hook up HLS stream via LiveStore
       const session = captureResult.data
+      startedPath = session.recording_path
       useLiveStore
         .getState()
-        .setSession(session.hls_url, session.recording_path)
+        .setSession(
+          session.hls_url,
+          session.recording_path,
+          session.fps,
+          session.recorded_seconds
+        )
       // Keep the source so auto-reconnect can restart capture if FFmpeg crashes
       useLiveStore.getState().setCaptureSource(source)
 

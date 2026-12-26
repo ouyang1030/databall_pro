@@ -29,6 +29,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         // Annotations
         annotation::create_annotation,
         annotation::get_project_annotations,
+        annotation::resolve_live_tag_frames,
         annotation::update_annotation,
         annotation::restore_annotation,
         annotation::retag_annotation,

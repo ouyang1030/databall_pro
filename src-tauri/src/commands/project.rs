@@ -164,7 +164,7 @@ fn load_project_from_conn(conn: &rusqlite::Connection, project_dir: &Path) -> Ap
     .map_err(|e| AppError::Database(e.to_string()))
 }
 
-fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
+pub(super) fn load_project(sqlite: &SqliteDb, project_dir: &Path) -> AppResult<Project> {
     sqlite.with_conn_at(project_dir.join("project.sqlite"), |conn| {
         load_project_from_conn(conn, project_dir)
     })

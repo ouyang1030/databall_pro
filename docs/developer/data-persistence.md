@@ -141,6 +141,12 @@ the order they were added; `NULL` means none. `annotations.team` is `home`, `awa
 `NULL`, and never a name: the club comes from the imported data. The column `tags` is no
 longer used.
 
+SQLite v25 stores pending live tag boundaries in `live_start_ms` and `live_end_ms`.
+The clock includes previously recorded parts and excludes time offline. After the final
+frame index loads, the app resolves these times to source frames and clears both columns
+in one transaction. Reopening the project resumes a pending conversion. Ordinary file
+tags and older tags without media times retain their frame numbers.
+
 ### DuckDB schema changes
 
 On every open, `init_schema` in `src-tauri/src/db/duckdb.rs`

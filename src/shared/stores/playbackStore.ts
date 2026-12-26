@@ -11,6 +11,7 @@ import type { FrameIndex } from '@/lib/bindings'
 interface PlaybackState {
   // Video state
   currentFrame: number
+  liveTimeMs: number | null
   isPlaying: boolean
   playbackSpeed: number
 
@@ -33,7 +34,7 @@ interface PlaybackState {
 }
 
 interface PlaybackActions {
-  setCurrentFrame: (frame: number) => void
+  setCurrentFrame: (frame: number, liveTimeMs?: number) => void
   setPlaying: (playing: boolean) => void
   setPlaybackSpeed: (speed: number) => void
   setVideoInfo: (info: {
@@ -57,6 +58,7 @@ interface PlaybackActions {
 
 const initialState: PlaybackState = {
   currentFrame: 0,
+  liveTimeMs: null,
   isPlaying: false,
   playbackSpeed: 1.0,
   duration: 0,
@@ -87,8 +89,12 @@ export const usePlaybackStore = create<PlaybackState & PlaybackActions>()(
     set => ({
       ...initialState,
 
-      setCurrentFrame: frame =>
-        set({ currentFrame: frame }, undefined, 'setCurrentFrame'),
+      setCurrentFrame: (frame, liveTimeMs) =>
+        set(
+          { currentFrame: frame, liveTimeMs: liveTimeMs ?? null },
+          undefined,
+          'setCurrentFrame'
+        ),
 
       setPlaying: playing =>
         set({ isPlaying: playing }, undefined, 'setPlaying'),

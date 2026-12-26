@@ -57,9 +57,7 @@ describe('NewLiveProjectDialog', () => {
     stopLiveCapture.mockResolvedValue({ status: 'ok', data: '' })
   })
 
-  it('stops the capture it started when the project cannot be created', async () => {
-    // useCreateProject reports the failure itself and returns null.
-    createProject.mockResolvedValue(null)
+  async function submit() {
     render(<NewLiveProjectDialog />)
 
     fireEvent.change(screen.getByPlaceholderText('e.g. World Cup Final 2026'), {
@@ -79,7 +77,23 @@ describe('NewLiveProjectDialog', () => {
     fireEvent.click(
       screen.getByRole('button', { name: 'Start Capture & Create Project' })
     )
+  }
 
+  it('preserves the first session when a second live project is requested', async () => {
+    useLiveStore.getState().setSession('live', '/first.mp4')
+    await submit()
+    expect(startLiveCapture).not.toHaveBeenCalled()
+    expect(stopLiveCapture).not.toHaveBeenCalled()
+    expect(useLiveStore.getState()).toMatchObject({
+      status: 'running',
+      hlsUrl: 'live',
+      recordingPath: '/first.mp4',
+    })
+  })
+
+  it('stops the capture it started when the project cannot be created', async () => {
+    createProject.mockResolvedValue(null)
+    await submit()
     await waitFor(() => {
       expect(stopLiveCapture).toHaveBeenCalledTimes(1)
     })

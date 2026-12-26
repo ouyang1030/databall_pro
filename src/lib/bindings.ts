@@ -176,6 +176,18 @@ async getProjectAnnotations(projectPath: string, projectId: string) : Promise<Re
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Once the completed recording has an index, replace live estimates with
+ * actual source frames. A project can be closed before its index is ready.
+ */
+async resolveLiveTagFrames(projectDir: string, videoPath: string) : Promise<Result<boolean, AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_live_tag_frames", { projectDir, videoPath }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async updateAnnotation(projectPath: string, input: UpdateAnnotation) : Promise<Result<Annotation, AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_annotation", { projectPath, input }) };
@@ -1207,7 +1219,7 @@ export type CodeWindowLayout = { version: string; buttons: CodeButton[];
  * Single-choice qualifier groups; absent from layouts that set none.
  */
 qualifierGroups?: QualifierGroup[] | null }
-export type CreateAnnotation = { id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null; team: TeamSide | null }
+export type CreateAnnotation = { liveStartMs?: number | null; id: string | null; projectId: string; startFrame: number; endFrame: number | null; category: string; subcategory: string | null; label: string; coderId: string; schemeVersion: string; notes: string | null; qualifiers: Qualifier[] | null; team: TeamSide | null }
 export type CreateProjectInput = { name: string; videoPath: string; schemePath: string | null; projectDir: string }
 /**
  * How many rows the exports of the active dataset hold.
@@ -1357,7 +1369,7 @@ hls_url: string;
 /**
  * Path where the MP4 recording is being saved
  */
-recording_path: string }
+recording_path: string; fps: number; recorded_seconds: number }
 /**
  * Returned by `start_network_preview` so the frontend can hand the HLS
  * URL to hls.js. Mirrors `LiveCaptureSession` minus the recording_path.
@@ -1726,7 +1738,7 @@ export type TrackingWindow = { frames: TrackingFrame[]; requestedStart: number; 
 /**
  * Input for updating an existing annotation
  */
-export type UpdateAnnotation = { id: string; projectId: string; startFrame: number | null; endFrame: number | null; label: string | null; notes: string | null }
+export type UpdateAnnotation = { liveEndMs?: number | null; id: string; projectId: string; startFrame: number | null; endFrame: number | null; label: string | null; notes: string | null }
 export type VerifyReport = { total: number; inside: number; passed: boolean }
 /**
  * Seconds of the source video.

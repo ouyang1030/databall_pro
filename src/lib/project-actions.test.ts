@@ -5,6 +5,7 @@ import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
+import { stopLiveCaptureIfActive } from '@/shared/stores/liveStore'
 import { loadProjectFromDir } from './project-actions'
 
 const { openProject, checkVideoExists } = vi.hoisted(() => ({
@@ -16,7 +17,7 @@ vi.mock('@/lib/tauri-bindings', () => ({
 }))
 vi.mock('@tauri-apps/plugin-fs', () => ({ exists: vi.fn(async () => true) }))
 vi.mock('@/shared/stores/liveStore', () => ({
-  stopLiveCaptureIfActive: vi.fn(async () => undefined),
+  stopLiveCaptureIfActive: vi.fn(async () => true),
 }))
 
 const project = (dir: string) =>
@@ -37,6 +38,14 @@ describe('loadProjectFromDir with a missing video', () => {
       data: project(dir),
     }))
     checkVideoExists.mockResolvedValue(false)
+  })
+
+  it('keeps the project open for recovery if recording finalization failed', async () => {
+    useProjectStore.setState({ currentProject: project('/a') })
+    vi.mocked(stopLiveCaptureIfActive).mockResolvedValueOnce(false)
+    expect(await loadProjectFromDir('/b')).toMatchObject({ status: 'error' })
+    expect(openProject).not.toHaveBeenCalled()
+    expect(useProjectStore.getState().currentProject?.id).toBe('/a')
   })
 
   it('hands the backend back to the project that stays on screen', async () => {

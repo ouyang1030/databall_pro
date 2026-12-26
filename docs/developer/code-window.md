@@ -245,6 +245,9 @@ Flow:
 3. Click again → set `endFrame = currentFrame`, clear pending
 4. If different button clicked → auto-close previous, start new
 
+Each start and end has its own undo step. Undoing an end restores the pending button
+and annotation together, keeping the open interval out of export. Redo closes it again.
+
 ### 2. Keyboard Shortcut (Main Window)
 
 **Location:** `src/features/annotation/hooks/useAnnotationShortcuts.ts`

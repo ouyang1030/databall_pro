@@ -47,12 +47,20 @@ let reconnectInFlight = false
  * (Reopening the original path — what this used to rely on — truncated the
  * whole recording, and a reconnect that then failed deleted it.)
  *
- * The HLS playlist still gets a new temp dir (separate from the MP4),
- * so the timeline resets to 0 on each reconnect. Fixing that would
- * require concatenating playlists across sessions, which we don't yet
- * have plumbing for; leaving that as a known limitation.
+ * The new HLS playlist starts at zero. The session reports the duration
+ * of the preceding MP4 parts so that tags stay on the recorded timeline.
  */
 async function attemptReconnect(interruptReason: string): Promise<void> {
+  const session = useLiveStore.getState().liveIndex
+  const canReconnect = () => {
+    const current = useLiveStore.getState()
+    return (
+      current.liveIndex === session &&
+      !current.stopError &&
+      (current.status === 'running' || current.status === 'reconnecting')
+    )
+  }
+  if (!canReconnect()) return
   if (reconnectInFlight) {
     logger.debug('Reconnect already in progress — ignoring duplicate trigger')
     return
@@ -60,6 +68,7 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
   reconnectInFlight = true
   try {
     for (let attempt = 0; attempt < MAX_RECONNECT_ATTEMPTS; attempt++) {
+      if (!canReconnect()) return
       const store = useLiveStore.getState()
       const { captureSource, recordingPath } = store
 
@@ -81,19 +90,22 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
 
       // User (or another code path) moved the session out of reconnecting state
       // while we were waiting — bail immediately so we don't clobber that state.
-      if (useLiveStore.getState().status !== 'reconnecting') return
+      if (!canReconnect()) return
 
       try {
         const result = await commands.startLiveCapture(
           captureSource,
           recordingPath
         )
+        if (!canReconnect()) return
         if (result.status === 'ok') {
           const s = result.data
           // s.recording_path is the new segment. The next reconnect passes
           // it back, and the backend continues the same session from it;
           // the project keeps pointing at the first segment's path.
-          useLiveStore.getState().setSession(s.hls_url, s.recording_path)
+          useLiveStore
+            .getState()
+            .setSession(s.hls_url, s.recording_path, s.fps, s.recorded_seconds)
           logger.info('Live capture reconnected successfully', {
             recordingPath: s.recording_path,
           })
@@ -107,6 +119,7 @@ async function attemptReconnect(interruptReason: string): Promise<void> {
       }
     }
 
+    if (!canReconnect()) return
     useLiveStore.getState().setError(
       i18n.t('video.live.reconnectFailed', {
         attempts: MAX_RECONNECT_ATTEMPTS,
@@ -129,6 +142,7 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
   const hlsUrl = useLiveStore(state => state.hlsUrl)
   const status = useLiveStore(state => state.status)
   const errorMessage = useLiveStore(state => state.errorMessage)
+  const stopError = useLiveStore(state => state.stopError)
   const reconnectAttempts = useLiveStore(state => state.reconnectAttempts)
 
   // ── hls.js lifecycle ──────────────────────────────────────────────────────
@@ -260,7 +274,11 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
       const video = videoRef.current
       if (!video || !isFinite(video.duration) || video.duration <= 0) return
 
-      usePlaybackStore.getState().updateLiveDuration(video.duration)
+      usePlaybackStore
+        .getState()
+        .updateLiveDuration(
+          video.duration + useLiveStore.getState().recordedSeconds
+        )
 
       const distanceFromEdge = video.duration - video.currentTime
       setIsAtLiveEdge(distanceFromEdge < LIVE_EDGE_THRESHOLD_S)
@@ -309,8 +327,8 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
     listen('live-capture-ended', () => {
       if (cancelled) return
       logger.info('Live source ended; finishing the capture session')
-      void stopLiveCaptureIfActive().then(() => {
-        toast.success(i18n.t('newLiveProject.streamEnded'))
+      void stopLiveCaptureIfActive().then(stopped => {
+        if (stopped) toast.success(i18n.t('newLiveProject.streamEnded'))
       })
     })
       .then(fn => {
@@ -354,9 +372,9 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
   // ── Overlays ──────────────────────────────────────────────────────────
   const showReconnecting = status === 'reconnecting'
   const showConnecting = status === 'starting'
-  const showError = status === 'error'
-  const showLiveBadge = status === 'running' && isAtLiveEdge
-  const showJumpToLive = status === 'running' && !isAtLiveEdge
+  const showError = status === 'error' || stopError !== null
+  const showLiveBadge = !showError && status === 'running' && isAtLiveEdge
+  const showJumpToLive = !showError && status === 'running' && !isAtLiveEdge
 
   return (
     <div className="live-player-container w-full h-full relative flex items-center justify-center bg-black overflow-hidden">
@@ -421,7 +439,18 @@ export function LiveVideoPlayer({ videoRef, ...props }: LiveVideoPlayerProps) {
             textAlign: 'center',
           }}
         >
-          {errorMessage || t('video.live.connectionLost')}
+          <span className="whitespace-pre-wrap break-all">
+            {stopError || errorMessage || t('video.live.connectionLost')}
+          </span>
+          <button
+            type="button"
+            className="pointer-events-auto rounded bg-background px-3 py-2 text-foreground"
+            onClick={() => {
+              void stopLiveCaptureIfActive()
+            }}
+          >
+            {stopError ? t('about.retry') : t('video.live.stop')}
+          </button>
         </div>
       )}
 

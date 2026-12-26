@@ -231,7 +231,8 @@ describe('useAnnotationShortcuts', () => {
         category: 'Phase A',
         subcategory: 'Sub A',
       }),
-      false
+      false,
+      buttonQ()
     )
     expect(toast.success).toHaveBeenCalledWith('Annotation Added', {
       description: 'Form 1 at frame 300',
@@ -311,7 +312,7 @@ describe('useAnnotationShortcuts', () => {
       expect(update).toHaveBeenCalledWith(
         '/dir',
         expect.objectContaining({ id: started.id, endFrame: 300 }),
-        true
+        false
       )
     })
   })

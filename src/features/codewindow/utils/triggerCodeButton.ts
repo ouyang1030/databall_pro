@@ -7,6 +7,7 @@ import {
   useProjectStore,
 } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
+import { useLiveStore } from '@/shared/stores/liveStore'
 import { codeButtonTag } from '@/features/annotation/utils/annotationTag'
 import {
   buttonQualifier,
@@ -57,7 +58,17 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
   const button = code.layout?.buttons.find(b => b.id === buttonId)
   const tag = button && codeButtonTag(button)
   if (!project || !tag || code.isEditMode) return Promise.resolve(null)
-  const currentFrame = usePlaybackStore.getState().currentFrame
+  const { currentFrame, liveTimeMs } = usePlaybackStore.getState()
+  const live = useLiveStore.getState()
+  if (
+    live.status !== 'idle' &&
+    (live.status !== 'running' ||
+      live.stopError ||
+      liveTimeMs === null ||
+      liveTimeMs < Math.round(live.recordedSeconds * 1000))
+  )
+    return Promise.resolve(null)
+  const recordedMs = live.liveIndex ? liveTimeMs : null
   useCodeWindowBridgeStore.getState().startWrite()
   const outcome = recordingQueue
     .then(async (): Promise<RecordingOutcome> => {
@@ -80,10 +91,11 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
             projectId: project.id,
             startFrame: null,
             endFrame: currentFrame,
+            ...(recordedMs != null && { liveEndMs: recordedMs }),
             label: null,
             notes: null,
           },
-          pending.pendingButtonId !== buttonId
+          false
         )
         if (!inProject()) return null
         if (!closed) throw new Error('Pending annotation could not be closed')
@@ -103,6 +115,7 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
           id,
           projectId: project.id,
           startFrame: currentFrame,
+          ...(recordedMs != null && { liveStartMs: recordedMs }),
           endFrame: null,
           ...tag,
           coderId: 'user',
@@ -111,7 +124,8 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
           qualifiers: null,
           team: button.team ?? null,
         },
-        false
+        false,
+        buttonId
       )
       if (!inProject()) return null
       if (!created) throw new Error('Annotation was not created')

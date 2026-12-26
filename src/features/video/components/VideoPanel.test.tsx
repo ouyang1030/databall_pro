@@ -1,9 +1,13 @@
 import { useAnnotationRetagStore } from '@/shared/stores/annotationRetagStore'
+import { commands } from '@/lib/tauri-bindings'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
 import { useCodeWindowStore } from '@/shared/stores/codeWindowStore'
 import type { CodeButton } from '@/lib/bindings'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { VideoPanel } from './VideoPanel'
 import { useUIStore } from '@/shared/stores/uiStore'
+import { useLiveStore } from '@/shared/stores/liveStore'
 import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest'
 
 // Mock dependencies
@@ -74,11 +78,13 @@ const mockProjectStore = {
 
 vi.mock('@/shared/stores/projectStore', () => ({
   useProjectStore: (selector: any) => selector(mockProjectStore),
+  captureProjectGuard: () => () => true,
 }))
 
 describe('VideoPanel', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    useLiveStore.getState().reset()
     vi.mocked(mockPlaybackStore.setPlaying).mockClear()
   })
 
@@ -86,6 +92,58 @@ describe('VideoPanel', () => {
     render(<VideoPanel />)
     await act(async () => {})
   }
+
+  it.each([
+    [25, 0, 60, 1500],
+    [30, 600, 10, 18300],
+    [50, 0, 60, 3000],
+  ])(
+    'uses the recorded clock at %i fps after %i seconds',
+    async (fps, elapsed, time, frame) => {
+      useLiveStore.getState().setSession('', '/recording.mp4', fps, elapsed)
+      await renderAndFlush()
+      const video = screen.getByTestId('video-player-live') as HTMLVideoElement
+      video.currentTime = time
+      fireEvent.timeUpdate(video)
+      expect(mockPlaybackStore.setCurrentFrame).toHaveBeenCalledWith(
+        frame,
+        (time + elapsed) * 1000
+      )
+    }
+  )
+
+  it('resolves saved live tags after reopening once the index and last write are ready', async () => {
+    frameIndexMock.current = { fps: 25, count: 3, ptsMs: [0, 40, 80] }
+    const reload = vi
+      .spyOn(useAnnotationStore.getState(), 'loadAnnotations')
+      .mockResolvedValue(undefined)
+    vi.mocked(commands.resolveLiveTagFrames).mockResolvedValueOnce({
+      status: 'ok',
+      data: true,
+    })
+    useCodeWindowBridgeStore.getState().startWrite()
+    await renderAndFlush()
+    expect(commands.resolveLiveTagFrames).not.toHaveBeenCalled()
+    await act(async () => useCodeWindowBridgeStore.getState().endWrite())
+    expect(commands.resolveLiveTagFrames).toHaveBeenCalledWith(
+      '/path/to/project',
+      '/path/to/video.mp4'
+    )
+    expect(reload).toHaveBeenCalledWith('/path/to/project', 'p1')
+    reload.mockRestore()
+    frameIndexMock.current = null
+  })
+
+  it('keeps the live error and recording controls visible after playback fails', async () => {
+    useLiveStore.getState().setSession('', '/recording.mp4')
+    await renderAndFlush()
+    act(() => useLiveStore.getState().setError('Preview lost'))
+    expect(screen.getByText('Preview lost')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Stop recording' })
+    ).toBeInTheDocument()
+    expect(useLiveStore.getState().recordingPath).toBe('/recording.mp4')
+  })
 
   it('renders video element when project is open', async () => {
     await renderAndFlush()

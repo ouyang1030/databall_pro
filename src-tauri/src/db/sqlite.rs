@@ -287,6 +287,13 @@ const LEGACY_COLUMN_CHECKS: &[(i32, &[(&str, &str)])] = &[
     (21, &[("projects", "tracking_import_version")]),
     (23, &[("annotations", "qualifiers")]),
     (24, &[("annotations", "team")]),
+    (
+        25,
+        &[
+            ("annotations", "live_start_ms"),
+            ("annotations", "live_end_ms"),
+        ],
+    ),
 ];
 
 /// Returns true if migration `version` is an ALTER-style migration whose
@@ -615,6 +622,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (
         24,
         "ALTER TABLE annotations ADD COLUMN team TEXT CHECK (team IN ('home', 'away'));",
+    ),
+    // Live boundaries remain on the recorded clock until the completed
+    // video's presentation index is available, even across a project close.
+    (
+        25,
+        "ALTER TABLE annotations ADD COLUMN live_start_ms INTEGER;
+          ALTER TABLE annotations ADD COLUMN live_end_ms INTEGER;",
     ),
 ];
 
@@ -963,7 +977,7 @@ mod tests {
             conn.execute_batch(
                 r#"
                 ALTER TABLE annotations DROP COLUMN team;
-                DELETE FROM schema_version WHERE version = 24;
+                DELETE FROM schema_version WHERE version >= 24;
                 INSERT INTO projects (id, name, video_path) VALUES ('p', 'Match', 'match.mp4');
                 INSERT INTO annotations
                     (id, project_id, category, label, start_frame, coder_id, scheme_version)
@@ -997,6 +1011,50 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn v25_preserves_file_tags_and_keeps_live_times_across_reopens() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("live.sqlite");
+        let db = setup_sqlite(&path);
+        db.with_conn(|conn| {
+            conn.execute_batch(
+                "ALTER TABLE annotations DROP COLUMN live_start_ms;
+                 ALTER TABLE annotations DROP COLUMN live_end_ms;
+                 DELETE FROM schema_version WHERE version = 25;
+                 INSERT INTO projects (id, name, video_path) VALUES ('p', 'Match', 'match.mp4');
+                 INSERT INTO annotations
+                     (id, project_id, category, label, start_frame, coder_id, scheme_version)
+                 VALUES ('old', 'p', 'Attack', 'Pass', 12, 'user', 'v');",
+            )
+            .map_err(|e| AppError::Database(e.to_string()))
+        })
+        .unwrap();
+        db.init_schema().unwrap();
+        db.with_conn(|conn| {
+            let count = conn.execute(
+                "INSERT INTO annotations (id, project_id, category, label, start_frame, coder_id, scheme_version, live_start_ms, live_end_ms)
+                 SELECT 'new', project_id, category, label, 1500, coder_id, scheme_version, 60000, 61000
+                 FROM annotations WHERE start_frame = 12 AND live_start_ms IS NULL AND live_end_ms IS NULL", []
+            ).unwrap();
+            assert_eq!(count, 1);
+            Ok(())
+        }).unwrap();
+        drop(db);
+        setup_sqlite(&path)
+            .with_conn(|conn| {
+                let times: (i64, i64) = conn
+                    .query_row(
+                        "SELECT live_start_ms, live_end_ms FROM annotations WHERE id = 'new'",
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(times, (60000, 61000));
+                Ok(())
+            })
+            .unwrap();
     }
 
     #[test]

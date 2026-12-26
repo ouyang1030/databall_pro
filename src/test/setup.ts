@@ -181,6 +181,9 @@ vi.mock('@/lib/tauri-bindings', () => ({
       .mockImplementation((path: string) =>
         Promise.resolve({ status: 'ok', data: path })
       ),
+    resolveLiveTagFrames: vi
+      .fn()
+      .mockResolvedValue({ status: 'ok', data: false }),
     buildFrameIndex: vi.fn().mockResolvedValue({
       status: 'ok',
       data: { fps: 25, count: 0, ptsMs: [] },

@@ -82,7 +82,9 @@ export async function loadProjectFromDir(
   // Stop any live capture that's still running from a previous project,
   // otherwise the camera stays captured and VideoPanel renders the stale
   // HLS stream while the new project expects file playback.
-  await stopLiveCaptureIfActive()
+  if (!(await stopLiveCaptureIfActive())) {
+    return { status: 'error', message: i18n.t('video.live.stopFailed') }
+  }
 
   try {
     const result = await commands.openProject(projectDir)
@@ -220,7 +222,7 @@ export async function pickAndOpenProject(): Promise<void> {
  * the cleared state to other windows.
  */
 export async function closeCurrentProject(): Promise<void> {
-  await stopLiveCaptureIfActive()
+  if (!(await stopLiveCaptureIfActive())) return
   useProjectStore.getState().clearProject()
   useTrackingStore.getState().reset()
   emitProjectCleared()

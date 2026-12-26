@@ -22,7 +22,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 }))
 vi.mock('@tauri-apps/plugin-fs', () => ({ exists: vi.fn(async () => true) }))
 vi.mock('@/shared/stores/liveStore', () => ({
-  stopLiveCaptureIfActive: vi.fn(async () => undefined),
+  stopLiveCaptureIfActive: vi.fn(async () => true),
 }))
 
 const relinked = {

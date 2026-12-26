@@ -42,6 +42,8 @@ pub struct Annotation {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAnnotation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_start_ms: Option<i32>,
     pub id: Option<String>,
     pub project_id: String,
     pub start_frame: i32,
@@ -60,6 +62,8 @@ pub struct CreateAnnotation {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateAnnotation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_end_ms: Option<i32>,
     pub id: String,
     pub project_id: String,
     pub start_frame: Option<i32>,

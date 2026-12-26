@@ -50,6 +50,7 @@ commands.allow = [
   "load_code_window_backup",
   "create_annotation",
   "get_project_annotations",
+  "resolve_live_tag_frames",
   "update_annotation",
   "restore_annotation",
   "retag_annotation",

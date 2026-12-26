@@ -175,8 +175,9 @@ checked first, and FFmpeg runs with `-n`, so it can never overwrite a recording.
 sends `live-capture-ended`, and the frontend stops.
 
 **After a reconnect**, the capture goes on in `<name>_partN.mp4`. Stopping joins the parts
-into the first file, without encoding. If that fails, the parts are kept. When the app
-quits, there is no time to join them, and they stay beside the first.
+into the first file without encoding. If finalization fails, the recording controls
+stay available. A failed join lists the part paths and keeps the original files for a
+retry. Forced shutdown leaves unjoined parts beside the first.
 
 **Stopping** also ends the local server and forgets the collected headers. Folders that a
 crash left behind (`dbp_live_*`) are removed at the next start.

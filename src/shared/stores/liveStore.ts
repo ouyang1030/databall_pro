@@ -1,6 +1,8 @@
 import { create } from 'zustand'
 import { devtools } from 'zustand/middleware'
-import type { CaptureSource } from '@/lib/bindings'
+import type { CaptureSource, FrameIndex } from '@/lib/bindings'
+import { toast } from 'sonner'
+import i18n from '@/i18n/config'
 import { commands } from '@/lib/tauri-bindings'
 import { logger } from '@/lib/logger'
 
@@ -26,6 +28,9 @@ interface LiveState {
   hlsUrl: string | null
   /** Path where the recording is being saved on disk */
   recordingPath: string | null
+  recordedSeconds: number
+  liveIndex: FrameIndex | null
+  stopError: string | null
   /** Error message if status is 'error' */
   errorMessage: string | null
   /** Sync delay in seconds (video buffer - currentTime) */
@@ -40,7 +45,12 @@ interface LiveState {
 
   // Actions
   setStatus: (status: CaptureStatus) => void
-  setSession: (hlsUrl: string, recordingPath: string) => void
+  setSession: (
+    hlsUrl: string,
+    recordingPath: string,
+    fps?: number,
+    recordedSeconds?: number
+  ) => void
   setCaptureSource: (captureSource: CaptureSource) => void
   setError: (message: string) => void
   setSyncDelay: (delay: number) => void
@@ -52,6 +62,9 @@ const initialState = {
   status: 'idle' as CaptureStatus,
   hlsUrl: null,
   recordingPath: null,
+  recordedSeconds: 0,
+  liveIndex: null,
+  stopError: null,
   errorMessage: null,
   syncDelay: 0,
   reconnectAttempts: 0,
@@ -65,15 +78,23 @@ export const useLiveStore = create<LiveState>()(
 
       setStatus: status => set({ status }, undefined, 'setStatus'),
 
-      setSession: (hlsUrl, recordingPath) =>
+      setSession: (hlsUrl, recordingPath, fps = 0, recordedSeconds = 0) =>
         set(
-          {
+          state => ({
             hlsUrl,
             recordingPath,
-            status: 'running',
+            recordedSeconds,
+            // Keep a single provisional frame scale across reconnects.
+            liveIndex: state.liveIndex ?? {
+              fps: fps > 0 ? fps : 30,
+              count: 0,
+              ptsMs: [],
+            },
+            status: 'running' as const,
             errorMessage: null,
+            stopError: null,
             reconnectAttempts: 0,
-          },
+          }),
           undefined,
           'setSession'
         ),
@@ -130,17 +151,44 @@ export async function confirmLiveCaptureStopped(): Promise<boolean> {
       logger.warn('Failed to stop live capture gracefully', {
         error: result.error.message,
       })
+      useLiveStore.setState({ stopError: result.error.message })
       return false
     }
   } catch (e) {
     logger.warn('stopLiveCapture threw', { error: e })
+    useLiveStore.setState({ stopError: String(e) })
     return false
   }
   useLiveStore.getState().reset()
   return true
 }
 
-// Project and player teardown also clear stale local state on failure.
-export async function stopLiveCaptureIfActive(): Promise<void> {
-  if (!(await confirmLiveCaptureStopped())) useLiveStore.getState().reset()
+// Coalesce stream-end, user stop and project changes. Keep the recording
+// reachable until the native side has confirmed finalization.
+let stopping: Promise<boolean> | null = null
+export function stopLiveCaptureIfActive(): Promise<boolean> {
+  if (stopping) return stopping
+  stopping = confirmLiveCaptureStopped()
+    .then(stopped => {
+      if (!stopped) {
+        const failed = useLiveStore.getState()
+        toast.error(i18n.t('video.live.stopFailed'), {
+          id: 'live-stop-failed',
+          description: failed.stopError,
+          action: {
+            label: i18n.t('about.retry'),
+            onClick: () => {
+              const current = useLiveStore.getState()
+              if (current.stopError && current.liveIndex === failed.liveIndex)
+                void stopLiveCaptureIfActive()
+            },
+          },
+        })
+      }
+      return stopped
+    })
+    .finally(() => {
+      stopping = null
+    })
+  return stopping
 }

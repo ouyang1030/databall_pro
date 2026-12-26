@@ -20,6 +20,7 @@ import {
   tagName,
 } from '@/features/annotation/utils/annotationTag'
 import i18n from '@/i18n/config'
+import { useCodeWindowStore } from './codeWindowStore'
 import { usePlaybackStore } from './playbackStore'
 import { presentationTimeOfFrame } from '@/features/vfx/lib/frameNav'
 
@@ -38,7 +39,8 @@ interface AnnotationActions {
   addAnnotation: (
     projectPath: string,
     input: CreateAnnotation,
-    skipUndo?: boolean
+    skipUndo?: boolean,
+    recordingButtonId?: string
   ) => Promise<Annotation | null>
   updateAnnotation: (
     projectPath: string,
@@ -147,7 +149,12 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
         }
       },
 
-      addAnnotation: async (projectPath, input, skipUndo = false) => {
+      addAnnotation: async (
+        projectPath,
+        input,
+        skipUndo = false,
+        recordingButtonId
+      ) => {
         const isCurrent = captureProjectGuard()
         set({ error: null })
         try {
@@ -181,6 +188,11 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     true
                   )
                   if (!created) throw new Error('Annotation recreation failed')
+                  if (recordingButtonId) {
+                    const code = useCodeWindowStore.getState()
+                    code.setPending(recordingButtonId, created.id)
+                    code.setLastRecorded(created.id)
+                  }
                 },
                 undo: async () => {
                   const deleted = await get().deleteAnnotation(
@@ -189,6 +201,11 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     true
                   )
                   if (!deleted) throw new Error('Annotation deletion failed')
+                  const code = useCodeWindowStore.getState()
+                  if (code.pendingAnnotationId === newAnnotation.id)
+                    code.clearPending()
+                  if (code.lastRecordedAnnotationId === newAnnotation.id)
+                    code.setLastRecorded(null)
                 },
               })
             }
@@ -235,6 +252,13 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                 m.useUndoStore.getState()
               )
               if (!isCurrent()) return null
+              const code = useCodeWindowStore.getState()
+              const endedButton =
+                prevAnnotation.endFrame === null &&
+                updated.endFrame !== null &&
+                code.pendingAnnotationId === updated.id
+                  ? code.pendingButtonId
+                  : null
               pushCommand({
                 id: `update-${updated.id}-${Date.now()}`,
                 description: `Update ${updated.label}`,
@@ -245,6 +269,12 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     true
                   )
                   if (!updated) throw new Error('Annotation update failed')
+                  if (endedButton) {
+                    const current = useCodeWindowStore.getState()
+                    if (current.pendingAnnotationId === updated.id)
+                      current.clearPending()
+                    current.setLastRecorded(updated.id)
+                  }
                 },
                 undo: async () => {
                   const result = await commands.restoreAnnotation(
@@ -255,6 +285,10 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     throw new Error(result.error.message)
                   }
                   if (!isCurrent()) return
+                  if (endedButton) {
+                    code.setPending(endedButton, result.data.id)
+                    code.setLastRecorded(result.data.id)
+                  }
                   mutationRevision++
                   set(state => ({
                     annotations: state.annotations.map(annotation =>

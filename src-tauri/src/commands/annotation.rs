@@ -237,8 +237,8 @@ pub async fn create_annotation(
                 "INSERT INTO annotations (
                     id, project_id, category, subcategory, label,
                     start_frame, end_frame, coder_id, scheme_version, notes, qualifiers, clip_path,
-                    team
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                    team, live_start_ms
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     id,
                     input.project_id,
@@ -253,6 +253,7 @@ pub async fn create_annotation(
                     qualifiers_json,
                     Option::<String>::None, // clip_path is None on create, set later via auto_clip
                     input.team.map(TeamSide::as_str),
+                    input.live_start_ms,
                 ],
             )
             .map_err(|e| AppError::Database(format!("Failed to insert annotation: {}", e)))?;
@@ -315,6 +316,68 @@ pub async fn get_project_annotations(
     .await
 }
 
+/// Once the completed recording has an index, replace live estimates with
+/// actual source frames. A project can be closed before its index is ready.
+#[tauri::command]
+#[specta]
+pub async fn resolve_live_tag_frames(
+    app: AppHandle,
+    project_dir: String,
+    video_path: String,
+) -> AppResult<bool> {
+    blocking::with(app, move |sqlite: &SqliteDb| {
+        let root = validate_path(&project_dir)?;
+        let project = super::project::load_project(sqlite, &root)?;
+        let db_path = project_database(&root);
+        let pending: bool = sqlite.with_conn_at(&db_path, |conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM annotations WHERE project_id = ?1
+                 AND (live_start_ms IS NOT NULL OR live_end_ms IS NOT NULL))",
+                [&project.id],
+                |row| row.get(0),
+            )?)
+        })?;
+        if !pending || project.video_path != video_path {
+            return Ok(false);
+        }
+        let video = validate_path(&video_path)?;
+        let index = super::frame_index::cached_frame_index(&root, &video)
+            .filter(|index| !index.pts_ms.is_empty())
+            .ok_or_else(|| AppError::Io("Recording frame index unavailable".into()))?;
+        sqlite.with_conn_at(&db_path, |conn| {
+            resolve_tag_times(conn, &project.id, &index.pts_ms)
+        })
+    })
+    .await
+}
+
+fn resolve_tag_times(conn: &rusqlite::Connection, project: &str, pts: &[i64]) -> AppResult<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let frame = |ms: i64| pts.partition_point(|&time| time <= ms).saturating_sub(1) as i32;
+    let mut changed = false;
+    {
+        let mut read = tx.prepare(
+            "SELECT id, live_start_ms, live_end_ms FROM annotations WHERE project_id = ?1
+             AND (live_start_ms IS NOT NULL OR live_end_ms IS NOT NULL)",
+        )?;
+        let mut write = tx.prepare(
+            "UPDATE annotations SET start_frame = COALESCE(?1, start_frame),
+             end_frame = CASE WHEN end_frame IS NOT NULL THEN COALESCE(?2, end_frame) END,
+             live_start_ms = NULL, live_end_ms = NULL WHERE id = ?3",
+        )?;
+        let mut rows = read.query([project])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let start: Option<i64> = row.get(1)?;
+            let end: Option<i64> = row.get(2)?;
+            write.execute(params![start.map(frame), end.map(frame), id])?;
+            changed = true;
+        }
+    }
+    tx.commit()?;
+    Ok(changed)
+}
+
 #[tauri::command]
 #[specta]
 pub async fn update_annotation(
@@ -344,7 +407,9 @@ pub async fn update_annotation(
                     end_frame = ?2,
                     label = ?3,
                     notes = ?4,
-                    updated_at = ?5
+                    updated_at = ?5,
+                    live_start_ms = CASE WHEN ?8 IS NULL THEN live_start_ms END,
+                    live_end_ms = CASE WHEN ?9 IS NULL THEN live_end_ms ELSE ?10 END
                  WHERE id = ?6 AND project_id = ?7",
                     params![
                         existing.start_frame,
@@ -353,7 +418,10 @@ pub async fn update_annotation(
                         existing.notes,
                         existing.updated_at,
                         existing.id,
-                        existing.project_id
+                        existing.project_id,
+                        input.start_frame,
+                        input.end_frame,
+                        input.live_end_ms
                     ],
                 )
                 .map_err(|e| AppError::Database(format!("Failed to update annotation: {e}")))?;
@@ -677,6 +745,31 @@ pub async fn delete_annotation(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resolves_only_pending_live_boundaries_once_on_irregular_frames() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE annotations(id TEXT, project_id TEXT, start_frame INTEGER,
+              end_frame INTEGER, live_start_ms INTEGER, live_end_ms INTEGER);
+              INSERT INTO annotations VALUES ('a','p',30,60,1000,2010), ('b','p',1,NULL,500,700),
+                  ('c','other',10,20,10,20), ('d','p',11,12,NULL,NULL);",
+        )
+        .unwrap();
+        assert!(super::resolve_tag_times(&db, "p", &[0, 100, 440, 999, 1300, 2010]).unwrap());
+        assert!(!super::resolve_tag_times(&db, "p", &[0, 1]).unwrap());
+        let pair = |id| {
+            db.query_row(
+                "SELECT start_frame,end_frame FROM annotations WHERE id=?1",
+                [id],
+                |r| Ok((r.get::<_, i32>(0)?, r.get::<_, Option<i32>>(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(pair("a"), (3, Some(5)));
+        assert_eq!(pair("b"), (2, None));
+        assert_eq!(pair("c"), (10, Some(20)));
+        assert_eq!(pair("d"), (11, Some(12)));
+    }
     use super::{
         normalize_qualifiers, parse_annotation_qualifiers, validate_annotation_tag,
         validate_tag_text,

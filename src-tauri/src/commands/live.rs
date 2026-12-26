@@ -140,6 +140,10 @@ pub struct LiveCaptureSession {
     pub hls_url: String,
     /// Path where the MP4 recording is being saved
     pub recording_path: String,
+    // Rate for the live timeline until the completed MP4 has a frame index.
+    pub fps: f64,
+    // Duration of the usable MP4 parts preceding this playlist.
+    pub recorded_seconds: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -1053,9 +1057,19 @@ pub async fn start_live_capture(
                 // A failed reconnect keeps the chain: the segments already
                 // recorded still need joining when the session stops. A
                 // failed first start leaves nothing to keep.
-                if !reconnecting {
-                    if let Ok(mut chain) = manager.segment_chain.lock() {
+                if let Ok(mut chain) = manager.segment_chain.lock() {
+                    if !reconnecting {
                         *chain = None;
+                    } else if let Some(recording) = chain.as_mut() {
+                        // This attempt never produced media. Only drop its
+                        // own stub, never a missing part at finalization.
+                        if recording.parts.len() > 1
+                            && recording.parts.last().is_some_and(|path| {
+                                !is_useful_recording(std::fs::metadata(path).ok().map(|m| m.len()))
+                            })
+                        {
+                            recording.parts.pop();
+                        }
                     }
                 }
                 Err(error)
@@ -1092,6 +1106,12 @@ fn start_live_capture_inner(
     }
 
     let ffmpeg = get_ffmpeg_path()?;
+    let parts = lock(&manager.segment_chain, "segment_chain")?.clone();
+    let recorded_seconds = match parts {
+        Some(chain) => previous_duration(&ffmpeg, &chain.parts)?,
+        None => 0.0,
+    };
+    bail_if_startup_cancelled(manager)?;
     let (listener, port) = bind_loopback_listener()?;
 
     let hls_dir = scratch::create(HLS_TEMP_DIR_PREFIX)?;
@@ -1352,6 +1372,9 @@ fn start_live_capture_inner(
         return Err(error);
     };
 
+    let fps = ffmpeg::find_first_ready_segment(&hls_m3u8, &hls_dir, 1)
+        .and_then(|path| crate::inference::video::probe(&ffmpeg, &path).ok())
+        .map_or(0.0, |p| p.fps);
     bail_if_startup_cancelled(manager)?;
     *lock(&manager.status, "status")? = CaptureStatus::Running;
     if !reconnecting {
@@ -1377,7 +1400,25 @@ fn start_live_capture_inner(
     Ok(LiveCaptureSession {
         hls_url,
         recording_path: output_path,
+        fps,
+        recorded_seconds,
     })
+}
+
+fn previous_duration(ffmpeg: &Path, parts: &[String]) -> AppResult<f64> {
+    let mut seconds = 0.0;
+    for path in parts.iter().take(parts.len().saturating_sub(1)) {
+        let duration = crate::inference::video::probe(ffmpeg, Path::new(path))
+            .map_err(|e| AppError::Io(format!("Could not time recording part {path}: {e}")))?
+            .duration_s;
+        if !duration.is_finite() || duration <= 0.0 {
+            return Err(AppError::Io(format!(
+                "Unknown duration of recording part {path}"
+            )));
+        }
+        seconds += duration;
+    }
+    Ok(seconds)
 }
 
 /// Fully release one failed startup attempt while preserving the session's
@@ -1518,6 +1559,12 @@ fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
     // spawn FFmpeg behind us. Cancel it first and let it roll back.
     manager.cancel_startup_and_wait();
 
+    if matches!(*lock(&manager.status, "status")?, CaptureStatus::Starting) {
+        return Err(AppError::Internal(
+            "Capture startup cancellation is still pending".into(),
+        ));
+    }
+    let _io = lock(&manager.recording_io, "recording_io")?;
     let recording_path = lock(&manager.current_recording_path, "recording_path")?.clone();
     let has_chain = lock(&manager.segment_chain, "segment_chain")?.is_some();
     if recording_path.is_none() && !has_chain {
@@ -1529,11 +1576,10 @@ fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
     // The children are about to be gone; a stale record would make the next
     // launch signal whatever the OS has since given those PIDs to.
     clear_live_pid_record();
-    let _io = lock(&manager.recording_io, "recording_io")?;
 
     // Snapshot whether the session needs a post-finalize remux to put
     // moov at the front of the MP4. See `LiveStreamManager::needs_post_finalize`.
-    let needs_post = *lock(&manager.needs_post_finalize, "needs_post_finalize")?;
+    let mut needs_post = *lock(&manager.needs_post_finalize, "needs_post_finalize")?;
 
     let child = lock(&manager.process, "process")?.take();
     if let Some(mut child) = child {
@@ -1550,18 +1596,8 @@ fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
         //     a seek-back pass), OR
         //   - we SIGKILLed FFmpeg mid-shutdown on the network path, so
         //     its own `+faststart` pass didn't get to finish.
-        if should_finalize_after_shutdown(shutdown_result, needs_post) {
-            if let Some(path) = &recording_path {
-                if let Err(e) = finalize_mp4_faststart(path) {
-                    log::warn!("stop_live_capture: MP4 remux failed: {e}");
-                }
-            }
-        }
-    } else {
-        log::debug!(
-            "stop_live_capture: no process — FFmpeg already exited and the on-disk \
-             file is whatever it (and the watchdog) left behind"
-        );
+        needs_post = should_finalize_after_shutdown(shutdown_result, needs_post);
+        *lock(&manager.needs_post_finalize, "needs_post_finalize")? = needs_post;
     }
 
     // The session is over: its server, its scratch dir, its token and the
@@ -1573,31 +1609,39 @@ fn stop_capture_session(manager: &LiveStreamManager) -> AppResult<String> {
     *lock(&manager.hls_token, "hls_token")? = None;
     *lock(&manager.proxy_params, "proxy_params")? = None;
     lock(&manager.stderr_tail, "stderr_tail")?.clear();
-    *lock(&manager.current_recording_path, "recording_path")? = None;
-    *lock(&manager.needs_post_finalize, "needs_post_finalize")? = false;
-    *lock(&manager.session_encoder, "session_encoder")? = None;
-    let chain = lock(&manager.segment_chain, "segment_chain")?.take();
-
+    // Retain the paths on failure. A repeated stop retries finalization
+    // without signaling a dead process or losing the recording chain.
+    if needs_post {
+        if let Some(path) = &recording_path {
+            finalize_mp4_faststart(path)
+                .map_err(|error| AppError::Io(format!("{path}: {error}")))?;
+        }
+        *lock(&manager.needs_post_finalize, "needs_post_finalize")? = false;
+    }
+    let mut chain = lock(&manager.segment_chain, "segment_chain")?;
     let primary = chain
         .as_ref()
-        .map(|chain| chain.primary().to_string())
+        .map(|chain| chain.primary().to_owned())
         .or(recording_path)
         .unwrap_or_default();
-    if let Some(chain) = chain {
-        let usable: Vec<String> = chain
+    if let Some(recording) = chain.as_ref() {
+        let paths = recording.parts.join("\n");
+        if recording
             .parts
-            .into_iter()
-            .filter(|part| is_useful_recording(std::fs::metadata(part).ok().map(|m| m.len())))
-            .collect();
-        if let Err(error) = join_segments(&primary, &usable) {
-            log::warn!(
-                "stop_live_capture: could not join {} segments into {primary}; \
-                 they are kept as recorded: {error}",
-                usable.len()
-            );
+            .iter()
+            .any(|part| !is_useful_recording(std::fs::metadata(part).ok().map(|m| m.len())))
+        {
+            return Err(AppError::Io(format!(
+                "Recording part missing or incomplete:\n{paths}"
+            )));
         }
+        join_segments(&primary, &recording.parts)
+            .map_err(|error| AppError::Io(format!("{error}\n{paths}")))?;
     }
-
+    *chain = None;
+    drop(chain);
+    *lock(&manager.current_recording_path, "recording_path")? = None;
+    *lock(&manager.session_encoder, "session_encoder")? = None;
     *lock(&manager.status, "status")? = CaptureStatus::Idle;
     log::info!("Live capture stopped. Recording saved to: {primary}");
     Ok(primary)
@@ -2392,7 +2436,23 @@ mod tests {
             ],
         });
 
-        let saved = stop_capture_session(&manager).expect("stop");
+        let parts = manager.segment_chain.lock().unwrap().clone().unwrap().parts;
+        let elapsed = previous_duration(&get_ffmpeg_path().unwrap(), &parts).unwrap();
+        assert!((elapsed - 2.0).abs() < 0.1);
+        // Fail publication without damaging either part. A second stop must retry.
+        let blocker = dir.path().join("live.segments.txt");
+        std::fs::create_dir(&blocker).unwrap();
+        let error = stop_capture_session(&manager).unwrap_err().to_string();
+        assert!(error.contains("live_part2.mp4") && error.contains("live.mp4"));
+        assert!(part2.exists() && primary.exists());
+        assert!(manager.segment_chain.lock().unwrap().is_some());
+        std::fs::remove_dir(blocker).unwrap();
+        let offline = dir.path().join("offline.mp4");
+        std::fs::rename(&part2, &offline).unwrap();
+        assert!(stop_capture_session(&manager).is_err());
+        assert_eq!(std::fs::metadata(&primary).unwrap().len(), primary_len);
+        std::fs::rename(&offline, &part2).unwrap();
+        let saved = stop_capture_session(&manager).expect("retry");
         assert_eq!(saved, primary.to_string_lossy());
         assert!(!part2.exists(), "the joined part is removed");
         assert!(
@@ -2453,7 +2513,10 @@ mod tests {
         );
 
         // A stop arrives while the start is still in flight.
-        stop_capture_session(&manager).expect("stop is a no-op but still cancels");
+        assert!(
+            stop_capture_session(&manager).is_err(),
+            "startup has not yet acknowledged cancellation"
+        );
 
         assert!(
             manager.startup_cancelled(),
@@ -2480,12 +2543,18 @@ mod tests {
     fn a_later_start_is_not_aborted_by_an_earlier_cancellation() {
         let manager = LiveStreamManager::new();
         begin_capture_startup(&manager).expect("claim startup");
-        stop_capture_session(&manager).expect("stop");
+        // No startup worker is running in this test, so the first stop
+        // cannot confirm cancellation until we simulate rollback below.
+        assert!(matches!(
+            stop_capture_session(&manager),
+            Err(AppError::Internal(_))
+        ));
         assert!(manager.startup_cancelled());
 
         // Roll the manager back to Idle the way a cancelled start does, then
         // start again: the stale flag must not kill the new attempt.
         rollback_startup(&manager);
+        assert_eq!(stop_capture_session(&manager).unwrap(), "");
         begin_capture_startup(&manager).expect("claim startup again");
         assert!(!manager.startup_cancelled());
         assert!(bail_if_startup_cancelled(&manager).is_ok());

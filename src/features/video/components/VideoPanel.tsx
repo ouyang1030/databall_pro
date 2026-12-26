@@ -30,7 +30,14 @@ import { showContextMenu } from '@/lib/context-menu'
 import { useTranslation } from 'react-i18next'
 import i18n from '@/i18n/config'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
-import { useProjectStore } from '@/shared/stores/projectStore'
+import {
+  captureProjectGuard,
+  useProjectStore,
+} from '@/shared/stores/projectStore'
+import { useAnnotationStore } from '@/shared/stores/annotationStore'
+import { useCodeWindowBridgeStore } from '@/shared/stores/codeWindowBridgeStore'
+import { useUndoStore } from '@/shared/stores/undoStore'
+import { toast } from 'sonner'
 import { useLiveStore } from '@/shared/stores/liveStore'
 import { useUIStore } from '@/shared/stores/uiStore'
 import { commands } from '@/lib/tauri-bindings'
@@ -68,10 +75,9 @@ export function VideoPanel() {
   const currentProject = useProjectStore(state => state.currentProject)
 
   const liveStatus = useLiveStore(state => state.status)
-  const isLive =
-    liveStatus === 'running' ||
-    liveStatus === 'starting' ||
-    liveStatus === 'reconnecting'
+  const isLive = liveStatus !== 'idle'
+  const liveIndex = useLiveStore(state => state.liveIndex)
+  const recordedSeconds = useLiveStore(state => state.recordedSeconds)
 
   const isPlaying = usePlaybackStore(state => state.isPlaying)
   const setPlaying = usePlaybackStore(state => state.setPlaying)
@@ -97,11 +103,52 @@ export function VideoPanel() {
   const [videoError, setVideoError] = useState<string | null>(null)
 
   const videoPath = currentProject?.videoPath
-  const frameIndex = useFrameIndex(
+  const fileIndex = useFrameIndex(
     currentProject?.projectDir ?? null,
     !isLive && videoPath ? videoPath : null,
     videoRevision
   )
+  const frameIndex = isLive ? liveIndex : fileIndex
+  const offset = isLive ? recordedSeconds : 0
+
+  const projectDir = currentProject?.projectDir
+  const projectId = currentProject?.id
+  useEffect(() => {
+    if (
+      isLive ||
+      !fileIndex?.ptsMs.length ||
+      !projectDir ||
+      !projectId ||
+      !videoPath
+    )
+      return
+    const inProject = captureProjectGuard()
+    const resolve = async () => {
+      const result = await commands.resolveLiveTagFrames(projectDir, videoPath)
+      if (!inProject()) return
+      if (result.status === 'error') {
+        toast.error(result.error.message)
+      } else if (result.data) {
+        // History still contains estimates from the live timeline.
+        useUndoStore.getState().clear()
+        await useAnnotationStore
+          .getState()
+          .loadAnnotations(projectDir, projectId)
+      }
+    }
+    const finish = () =>
+      void resolve().catch(error => {
+        if (inProject()) toast.error(String(error))
+      })
+    // A final toggle can still be queued when a short recording finishes.
+    if (!useCodeWindowBridgeStore.getState().busy) return finish()
+    const unsubscribe = useCodeWindowBridgeStore.subscribe(state => {
+      if (state.busy) return
+      unsubscribe()
+      finish()
+    })
+    return unsubscribe
+  }, [isLive, fileIndex, projectDir, projectId, videoPath])
 
   useEffect(() => {
     setFrameIndex(frameIndex)
@@ -178,7 +225,10 @@ export function VideoPanel() {
     if (handledSeekRef.current === seekTrigger) return
     handledSeekRef.current = seekTrigger
     const video = videoRef.current
-    const targetTime = timeOfFrame(frameIndex, seekTrigger.frame)
+    const targetTime = Math.max(
+      0,
+      timeOfFrame(frameIndex, seekTrigger.frame) - offset
+    )
 
     if (Math.abs(video.currentTime - targetTime) <= 0.001) {
       return
@@ -192,7 +242,7 @@ export function VideoPanel() {
       pendingSeekTimeRef.current = null
       video.currentTime = targetTime
     }
-  }, [seekTrigger, frameIndex])
+  }, [seekTrigger, frameIndex, offset])
 
   // Play or pause on request (a list of clips), each request once.
   const handledPlayRef = useRef<typeof playRequest>(null)
@@ -234,6 +284,16 @@ export function VideoPanel() {
     }
   }, [])
 
+  const present = useCallback(
+    (time: number) => {
+      const seconds = time + offset
+      const frame = frameOfTime(frameIndex, seconds)
+      if (isLive) setCurrentFrame(frame, Math.round(seconds * 1000))
+      else setCurrentFrame(frame)
+    },
+    [offset, frameIndex, isLive, setCurrentFrame]
+  )
+
   const stepByFrame = useCallback(
     (direction: -1 | 1) => {
       const video = videoRef.current
@@ -246,9 +306,9 @@ export function VideoPanel() {
       )
       video.pause()
       video.currentTime = targetTime
-      setCurrentFrame(frameOfTime(frameIndex, targetTime))
+      present(targetTime)
     },
-    [frameIndex, setCurrentFrame]
+    [frameIndex, present]
   )
 
   // Event handlers
@@ -269,8 +329,8 @@ export function VideoPanel() {
     // would just add coarse, redundant updates. Keep it for the paused case
     // (e.g. after a seek via the skip buttons) where there's no rAF loop.
     if (!video || !video.paused || video.seeking) return
-    setCurrentFrame(frameOfTime(frameIndex, video.currentTime))
-  }, [frameIndex, setCurrentFrame])
+    present(video.currentTime)
+  }, [present])
 
   const handleSeeked = useCallback(() => {
     const video = videoRef.current
@@ -285,7 +345,7 @@ export function VideoPanel() {
       return
     }
 
-    setCurrentFrame(frameOfTime(frameIndex, video.currentTime))
+    present(video.currentTime)
 
     // Workaround for Safari/WebKit/Tauri to force frame repaint on seek while paused
     if (video.paused) {
@@ -314,7 +374,7 @@ export function VideoPanel() {
           resumeIfRequested()
         })
     }
-  }, [frameIndex, setCurrentFrame])
+  }, [present])
 
   const handleVideoError = useCallback(() => {
     const video = videoRef.current
@@ -355,7 +415,7 @@ export function VideoPanel() {
     // A recorder-written WebM has no duration (`Infinity` here). Report an
     // unknown length and frame total until the frame index supplies both,
     // rather than letting `Infinity * fps` reach the store.
-    const durationSec = resolveDurationSec(frameIndex, video.duration)
+    const durationSec = resolveDurationSec(frameIndex, video.duration + offset)
     setVideoInfo({
       duration: durationSec ?? 0,
       fps: resolvedFps,
@@ -364,7 +424,7 @@ export function VideoPanel() {
         frameCount(frameIndex) ??
         (durationSec !== null ? Math.ceil(durationSec * resolvedFps) : 0),
     })
-  }, [currentProject?.videoPath, frameIndex, setVideoInfo])
+  }, [currentProject?.videoPath, frameIndex, setVideoInfo, offset])
 
   // The frame index can land after loadedmetadata. Upgrade the store without
   // waiting for another media event, and keep existing annotations in their
@@ -372,7 +432,7 @@ export function VideoPanel() {
   useEffect(() => {
     const video = videoRef.current
     if (!frameIndex || !video) return
-    const durationSec = resolveDurationSec(frameIndex, video.duration)
+    const durationSec = resolveDurationSec(frameIndex, video.duration + offset)
     if (durationSec === null) return
     setVideoInfo({
       duration: durationSec,
@@ -380,7 +440,7 @@ export function VideoPanel() {
       filename: currentProject?.videoPath?.split(/[\\/]/).pop() || 'video',
       totalFrames: frameCount(frameIndex) ?? undefined,
     })
-  }, [currentProject?.videoPath, frameIndex, setVideoInfo, videoSrc])
+  }, [currentProject?.videoPath, frameIndex, setVideoInfo, videoSrc, offset])
 
   // Follow the actual presented frame where the platform exposes rVFC. The
   // fallback keeps older WebViews working, and both paths cancel on element
@@ -391,10 +451,10 @@ export function VideoPanel() {
     if (!video) return
     let lastFrame = -1
     const updateFrame = (mediaTime: number) => {
-      const frame = frameOfTime(frameIndex, mediaTime)
+      const frame = frameOfTime(frameIndex, mediaTime + offset)
       if (frame !== lastFrame) {
         lastFrame = frame
-        setCurrentFrame(frame)
+        present(mediaTime)
       }
     }
 
@@ -417,7 +477,7 @@ export function VideoPanel() {
     }
     rafId = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(rafId)
-  }, [frameIndex, isLive, isPlaying, setCurrentFrame, videoSrc])
+  }, [frameIndex, isLive, isPlaying, present, offset, videoSrc])
 
   // Handle Keyboard Shortcuts
   useEffect(() => {
@@ -661,7 +721,7 @@ export function VideoPanel() {
           />
         )}
 
-        {videoError && (
+        {videoError && !isLive && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-muted-foreground">
             <p className="text-sm font-medium text-red-400">
               {t('video.panel.loadError')}
