@@ -3,7 +3,7 @@ title: 'Erste Schritte'
 description: 'Ein Projekt aus einem Video oder einer Live-Quelle anlegen, wieder öffnen und auf einen anderen Computer übertragen.'
 ---
 
-<!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
+![Der Willkommensbildschirm mit Neues Projekt, Projekt öffnen und der Liste der letzten Projekte](../../../../assets/welcome_screen.png)
 
 Ein Projekt ist ein Ordner auf deinem Computer. Er enthält deine Annotationen, Clips und
 Tracking-Daten und merkt sich, wo das Spielvideo liegt.
@@ -27,7 +27,7 @@ Andere Namen können bei Aufnahme und Wiedergabe Probleme machen.
 
 ## Ein Spiel live aufnehmen
 
-<!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
+![Der Dialog Neues Live-Projekt mit der Quellenauswahl für Web-Player, Stream-URL und Aufnahmegerät sowie dem Vorschau-Schalter](../../../../assets/live_capture.png)
 
 1. Klicke auf **Neues Projekt** und dann auf **Live**.
 2. Gib wie oben Name und Standort an und wähle die Quelle:

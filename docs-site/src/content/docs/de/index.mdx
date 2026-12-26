@@ -1,75 +1,11 @@
 ---
-title: Databallpro
-description: Anleitungen zum Annotieren von Fußballvideos, zum Zeichnen darauf, zum Import von Tracking-Daten und zur Auswertung.
+title: DataballPro
+description: Desktop-Software für Fußball-Videoannotation, synchronisierte 2D-Tracking-Daten, spielerfolgende Telestration und Leistungsanalyse.
 template: splash
 hero:
-  tagline: Vom Spielvideo zu Annotationen, Grafiken und auswertbaren Daten.
-  image:
-    file: ../../../assets/main_dashboard.png
-  actions:
-    - text: Hier starten
-      link: ./fundamentals/getting-started/
-      icon: right-arrow
-    - text: Auf GitHub ansehen
-      link: https://github.com/ouyang1030/DataballPro
-      icon: external
-      variant: minimal
+  tagline: Vom Spielvideo zu strukturierten taktischen Erkenntnissen.
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components'
+import LandingSections from '../../../components/LandingSections.astro'
 
-Lade die App aus der [neuesten Version](https://github.com/ouyang1030/DataballPro/releases/latest):
-**`x64-setup.exe`** für Windows, oder die MSI für verwaltete Geräte, die `.dmg` für macOS
-auf Apple-Chips und das `.AppImage` für Linux.
-
-## Wo möchtest du beginnen?
-
-<CardGrid>
-  <Card title="Grundlagen" icon="open-book">
-    Lege ein Projekt an, finde dich zurecht und spiele das Video Bild für Bild ab.
-
-    [Erste Schritte →](./fundamentals/getting-started/)
-
-  </Card>
-
-  <Card title="Annotation" icon="list-format">
-    Markiere Ereignisse mit eigenen Schaltflächen und Tastenkürzeln und bearbeite sie auf der Zeitleiste.
-
-    [Code Window öffnen →](./annotation/code-window/)
-
-  </Card>
-
-  <Card title="Telestration" icon="pencil">
-    Zeichne auf einen Clip, lass Zeichnungen Spielern folgen und halte das Bild an.
-
-    [Effekte ansehen →](./telestration/effects/)
-
-  </Card>
-
-  <Card title="Tracking-Daten" icon="database">
-    Importiere Anbieter-Daten, gleiche sie mit dem Video ab und lies sie auf dem 2D-Spielfeld.
-
-    [Tracking-Daten importieren →](./tracking/importing/)
-
-  </Card>
-
-  <Card title="Analyse" icon="analytics">
-    Statistiken, Ereignisse, Läufe und Positionen sowie die Übereinstimmung von Codierern.
-
-    [Analyse starten →](./analysis/tools/)
-
-  </Card>
-
-  <Card title="Teilen" icon="download">
-    Exportiere Annotationen und Daten als CSV oder JSON, oder deine Clips als ein Video.
-
-    [Ergebnisse exportieren →](./sharing/export/)
-
-  </Card>
-</CardGrid>
-
-## Suchst du ein Detail?
-
-Siehe das [CSV-Format](./reference/csv-format/), die
-[Tastenkürzel](./reference/keyboard-shortcuts/) und
-[Einstellungen und Updates](./reference/preferences/).
+<LandingSections />

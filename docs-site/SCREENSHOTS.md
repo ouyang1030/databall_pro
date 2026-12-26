@@ -18,9 +18,9 @@ as the desktop or other apps' icons, and remove image metadata.
 
 ### `fundamentals/getting-started.md` — Getting Started
 
-- [ ] Welcome screen with the Recent Projects list
+- [x] Welcome screen with the Recent Projects list
 - [x] New Project dialog
-- [ ] Live Capture dialog showing the source picker and preview toggle
+- [x] Live Capture dialog showing the source picker and preview toggle
 
 ### `fundamentals/workspace.md` — The Workspace
 
@@ -33,7 +33,7 @@ as the desktop or other apps' icons, and remove image metadata.
 
 ### `annotation/code-window.md` — The Code Window
 
-- [ ] Code Window in Edit mode with buttons being arranged
+- [x] Code Window in Edit mode with buttons being arranged
 - [ ] Code Window in Coding mode during playback
 - [x] Button properties panel (cropped, no formations shown)
 
@@ -44,7 +44,7 @@ as the desktop or other apps' icons, and remove image metadata.
 ### `annotation/timeline.md` — The Timeline
 
 - [x] Timeline with several annotation tracks and a selected clip (clip names hidden)
-- [ ] Matrix window with a filter, a highlighted number and the playlist bar
+- [x] Matrix window with a filter, a highlighted number and the playlist bar
 
 ### `telestration/effects.md` — The Effect Library
 

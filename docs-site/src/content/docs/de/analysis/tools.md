@@ -23,7 +23,7 @@ Zählt Annotationen oder die Ereignisse des Anbieters. Wähle eine **Datenquelle
 Bei einzelnen Clips angekommen, kannst du sie ansehen: **Fortlaufend abspielen** spielt sie
 nacheinander ab, **Zur Zeitleiste** zeigt den Moment im Hauptvideo.
 
-![Ein Sunburst-Diagramm der Spielannotationen mit den Kategorien innen und den Labels außen](../../../../assets/sunburst.png)
+![Deskriptive Statistik in der Ansicht Verteilung mit Phasenanteilen, Clip-Liste und Videovorschau](../../../../assets/descriptive_stats.png)
 
 ![Ein Sankey-Diagramm der Übergänge zwischen den vier Spielphasen](../../../../assets/transition_sankey.png)
 
@@ -51,6 +51,8 @@ anzusehen.
    darunter enthalten häufige Fragen, etwa Pässe ins Angriffsdrittel.
 3. Klicke auf eine Zahl der Tabelle, um nur diese Pässe zu sehen, und auf einen Pass, um
    ihn abzuspielen.
+
+![Ereignis-Explorer in der Pass-Ansicht mit Passwegen auf dem Spielfeld, Passquote, Liste und Clip-Vorschau](../../../../assets/event_passes.png)
 
 | Kennzahl                 | Bedeutung                                                                                                                                                                       |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -82,6 +84,8 @@ Eine CSV nennt zu einem Ereignis kein Team. Bei Pässen und Dribblings ergibt es
 Ballbesitz, bei Schüssen aus der Angriffsrichtung.
 
 ## Physische Metriken
+
+![Physische Metriken in der Spieleransicht mit Gesamtdistanz, Geschwindigkeitszonen sowie Maximal- und Durchschnittsgeschwindigkeit](../../../../assets/physical_metrics.png)
 
 | Ansicht                   | Inhalt                                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -140,7 +144,9 @@ Wähle links einen Spieler. Beide Teams greifen nach rechts an.
 
 Die beiden Schaltflächen über der Karte kopieren das Bild oder speichern es als PNG-Datei.
 
-![Eine Spieler-Heatmap auf dem Spielfeld](../../../../assets/player_heatmap.png)
+![Spieler-Heatmap mit Spielerliste links und Glättungsregler darunter](../../../../assets/player_heatmap.png)
+
+![Spieler-Heatmap in der Bereichsansicht mit hervorgehobenem Anteil auf dem rechten Flügel](../../../../assets/player_areas.png)
 
 ## Zeiträume oder Spieler vergleichen
 

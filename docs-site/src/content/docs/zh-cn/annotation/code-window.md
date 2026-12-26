@@ -3,7 +3,8 @@ title: 'Code Window'
 description: '使用按钮、排列按钮、加载模板，给标注加附加标签和球队。'
 ---
 
-<!-- TODO(screenshot): Code Window in Edit mode with buttons being arranged -->
+![处于编辑模式的 Code Window，展示排布好的阶段按钮、附加标签、球队按钮以及右侧按钮属性面板](../../../../assets/code_window_edit.png)
+
 <!-- TODO(screenshot): Code Window in Coding mode during playback -->
 
 Code Window 里是你标注时用的按钮。在 macOS 上从「**代码**」菜单打开，在 Windows 和 Linux 上点击标题栏里的按钮。工具栏的第一个按钮切换两种模式：「**使用**」用来标注，「**编辑**」用来修改按钮。

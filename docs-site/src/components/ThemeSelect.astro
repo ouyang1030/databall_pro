@@ -1,65 +1,132 @@
 ---
-// Overrides Starlight's built-in three-way (Light/Dark/Auto) <select> with a
-// plain icon button that just toggles between light and dark. Renders twice
-// per page (desktop header + mobile menu footer, see MobileMenuFooter.astro),
-// so state is synced across instances via the shared `data-theme` attribute
-// and CSS rather than by writing to each instance individually.
-import { Icon } from '@astrojs/starlight/components'
+import { resolveLocale, SITE_STRINGS } from '../lib/i18n'
+
+const lang = resolveLocale(Astro.locals.starlightRoute.locale)
+const t = SITE_STRINGS[lang]
 ---
 
-<starlight-theme-toggle>
-  <button type="button" aria-label={Astro.locals.t('themeSelect.accessibleLabel')}>
-    <Icon name="sun" class="icon dark:sl-hidden" />
-    <Icon name="moon" class="icon light:sl-hidden" />
+<starlight-theme-toggle
+  data-label-light={t.nav.switchToLight}
+  data-label-dark={t.nav.switchToDark}
+>
+  <button
+    type="button"
+    class="dbp-theme-btn"
+    aria-label={t.nav.switchToLight}
+    title={t.nav.themeLabel}
+  >
+    <!-- Sun icon (shown in dark mode to indicate switching to light, or clean solar glyph) -->
+    <svg
+      class="icon icon-sun light:sl-hidden"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.75"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="4"></circle>
+      <path d="M12 2v2"></path>
+      <path d="M12 20v2"></path>
+      <path d="m4.93 4.93 1.41 1.41"></path>
+      <path d="m17.66 17.66 1.41 1.41"></path>
+      <path d="M2 12h2"></path>
+      <path d="M20 12h2"></path>
+      <path d="m6.34 17.66-1.41 1.41"></path>
+      <path d="m19.07 4.93-1.41 1.41"></path>
+    </svg>
+    <!-- Moon icon (shown in light mode to indicate switching to dark) -->
+    <svg
+      class="icon icon-moon dark:sl-hidden"
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.75"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+    </svg>
   </button>
 </starlight-theme-toggle>
 
 <script>
   type Theme = 'dark' | 'light'
-
-  /** Same key Starlight's inline anti-FOUC script (ThemeProvider.astro) reads on load. */
   const storageKey = 'starlight-theme'
 
-  function storeTheme(theme: Theme): void {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(storageKey, theme)
+  function currentTheme(): Theme {
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
+  }
+
+  function syncAllToggles(theme: Theme): void {
+    document.querySelectorAll('starlight-theme-toggle').forEach(el => {
+      const btn = el.querySelector('button')
+      if (!btn) return
+      const label =
+        theme === 'dark'
+          ? el.getAttribute('data-label-light') || 'Switch to light theme'
+          : el.getAttribute('data-label-dark') || 'Switch to dark theme'
+      btn.setAttribute('aria-label', label)
+      btn.setAttribute('title', label)
+      btn.setAttribute('aria-pressed', String(theme === 'light'))
+    })
   }
 
   function setTheme(theme: Theme): void {
     document.documentElement.dataset.theme = theme
-    storeTheme(theme)
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(storageKey, theme)
+    }
+    syncAllToggles(theme)
   }
 
   class StarlightThemeToggle extends HTMLElement {
     constructor() {
       super()
-      this.querySelector('button')?.addEventListener('click', () => {
-        const current = document.documentElement.dataset.theme === 'light' ? 'light' : 'dark'
-        setTheme(current === 'light' ? 'dark' : 'light')
+      const btn = this.querySelector('button')
+      if (!btn) return
+      syncAllToggles(currentTheme())
+      btn.addEventListener('click', () => {
+        setTheme(currentTheme() === 'light' ? 'dark' : 'light')
       })
     }
   }
-  customElements.define('starlight-theme-toggle', StarlightThemeToggle)
+
+  if (!customElements.get('starlight-theme-toggle')) {
+    customElements.define('starlight-theme-toggle', StarlightThemeToggle)
+  }
 </script>
 
 <style>
   @layer starlight.components {
-    button {
-      display: flex;
-      color: var(--sl-color-gray-2);
-      /* Larger invisible hit area than the visible icon, same trick
-         SocialIcons.astro uses, so the click target stays comfortable even
-         though the control now occupies only the icon's own width. */
-      padding: 0.5em;
-      margin: -0.5em;
+    .dbp-theme-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 2rem;
+      height: 2rem;
+      padding: 0;
+      border-radius: var(--dbp-radius-sm);
+      border: 1px solid var(--dbp-border);
       background: transparent;
-      border: 0;
+      color: var(--dbp-text-secondary);
       cursor: pointer;
+      transition:
+        color var(--dbp-dur-fast) var(--dbp-ease),
+        border-color var(--dbp-dur-fast) var(--dbp-ease),
+        background-color var(--dbp-dur-fast) var(--dbp-ease);
     }
-    button:hover {
-      color: var(--sl-color-white);
-    }
-    .icon {
-      font-size: 1rem;
+
+    .dbp-theme-btn:hover {
+      color: var(--dbp-text-primary);
+      border-color: var(--dbp-border-strong);
+      background-color: var(--dbp-bg-hover);
     }
   }
 </style>

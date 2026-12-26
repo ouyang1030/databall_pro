@@ -65,7 +65,7 @@ use it too, and each project remembers it.
 
 ## Play clips from the matrix
 
-<!-- TODO(screenshot): Matrix window with a filter, a highlighted number and the playlist bar -->
+![The Matrix window counting match phase categories against qualifier columns, with filter, Groups, and Copy controls](../../../assets/matrix_window.png)
 
 **Open Matrix**, in the toolbar or the **Code** menu, counts the qualifiers of every
 row in a window of its own.

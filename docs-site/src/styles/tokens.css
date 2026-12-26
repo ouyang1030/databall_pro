@@ -1,0 +1,181 @@
+/* ==========================================================================
+   DataballPro Design System — Tactical Graphite (Direction A)
+   Semantic design tokens mapped onto Starlight's custom properties.
+   Dark-native neutral graphite + crisp light theme + Pitch Emerald accent.
+   ========================================================================== */
+
+:root,
+::backdrop {
+  /* Typography */
+  --dbp-font-sans:
+    'Geist Variable', -apple-system, BlinkMacSystemFont, 'PingFang SC',
+    'Hiragino Sans GB', 'Noto Sans SC', 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
+  --dbp-font-mono:
+    'Geist Mono Variable', ui-monospace, 'SF Mono', SFMono-Regular, Menlo,
+    Monaco, Consolas, monospace;
+
+  --sl-font: var(--dbp-font-sans);
+  --sl-font-mono: var(--dbp-font-mono);
+
+  /* Radii (strict 6–10px scale) */
+  --dbp-radius-sm: 6px;
+  --dbp-radius-md: 8px;
+  --dbp-radius-lg: 10px;
+
+  /* Motion */
+  --dbp-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dbp-dur-fast: 150ms;
+  --dbp-dur-base: 220ms;
+
+  /* Telemetry Data Colors (data visualizations only, never UI chrome) */
+  --dbp-telemetry-home: #e5484d;
+  --dbp-telemetry-away: #3b82f6;
+  --dbp-telemetry-ball: #eab308;
+
+  /* Dark Theme Semantic Surfaces & Borders */
+  --dbp-bg-canvas: #090b0e;
+  --dbp-bg-surface: #111418;
+  --dbp-bg-elevated: #171b21;
+  --dbp-bg-hover: #1d222a;
+  --dbp-bg-nav: rgba(9, 11, 14, 0.86);
+  --dbp-border: rgba(255, 255, 255, 0.09);
+  --dbp-border-strong: rgba(255, 255, 255, 0.17);
+  --dbp-grid-line: rgba(255, 255, 255, 0.035);
+
+  /* Dark Theme Text (WCAG 2.2 AA verified on #090B0E and #111418) */
+  --dbp-text-primary: #f3f5f7;
+  --dbp-text-secondary: #9ba4ae;
+  --dbp-text-subtle: #7e8894;
+
+  /* Dark Theme Brand Accent — Pitch Emerald */
+  --dbp-accent: #22c58b;
+  --dbp-accent-hover: #2dd99c;
+  --dbp-accent-ink: #041d13;
+  --dbp-accent-soft: rgba(34, 197, 139, 0.11);
+  --dbp-accent-border: rgba(34, 197, 139, 0.34);
+
+  /* Dark Theme Shadows */
+  --dbp-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --dbp-shadow-md:
+    0 12px 32px -12px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --dbp-shadow-stage:
+    0 24px 64px -24px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
+
+  /* Map onto Starlight Core Tokens (Dark) */
+  --sl-color-white: #f3f5f7;
+  --sl-color-gray-1: #e4e8ed;
+  --sl-color-gray-2: #b4bcc6;
+  --sl-color-gray-3: #8a94a0;
+  --sl-color-gray-4: #525b66;
+  --sl-color-gray-5: #262c34;
+  --sl-color-gray-6: #15191f;
+  --sl-color-black: #090b0e;
+
+  --sl-color-accent-low: #0b2c20;
+  --sl-color-accent: #18a572;
+  --sl-color-accent-high: #3cd49d;
+
+  --sl-color-text: var(--sl-color-gray-2);
+  --sl-color-text-accent: var(--dbp-accent);
+  --sl-color-text-invert: var(--dbp-accent-ink);
+  --sl-color-bg: var(--dbp-bg-canvas);
+  --sl-color-bg-nav: var(--dbp-bg-canvas);
+  --sl-color-bg-sidebar: var(--dbp-bg-surface);
+  --sl-color-bg-inline-code: var(--dbp-bg-elevated);
+  --sl-color-bg-accent: var(--dbp-accent);
+  --sl-color-hairline-light: rgba(255, 255, 255, 0.1);
+  --sl-color-hairline: rgba(255, 255, 255, 0.085);
+  --sl-color-hairline-shade: rgba(255, 255, 255, 0.085);
+  --sl-color-backdrop-overlay: rgba(5, 7, 10, 0.74);
+
+  /* Layout Rhythm */
+  --sl-nav-height: 3.75rem;
+  --sl-sidebar-width: 17.5rem;
+  --sl-content-width: 47rem;
+  --sl-line-height: 1.7;
+  --sl-line-height-headings: 1.18;
+}
+
+:root[data-theme='light'],
+[data-theme='light'] ::backdrop {
+  /* Light Theme Semantic Surfaces & Borders */
+  --dbp-bg-canvas: #ffffff;
+  --dbp-bg-surface: #f6f8fa;
+  --dbp-bg-elevated: #ffffff;
+  --dbp-bg-hover: #edf1f5;
+  --dbp-bg-nav: rgba(255, 255, 255, 0.9);
+  --dbp-border: #e2e7ec;
+  --dbp-border-strong: #c8d1dc;
+  --dbp-grid-line: rgba(17, 21, 26, 0.04);
+
+  /* Light Theme Text (WCAG 2.2 AA verified on #FFFFFF and #F6F8FA) */
+  --dbp-text-primary: #11151a;
+  --dbp-text-secondary: #4e5864;
+  --dbp-text-subtle: #626d7a;
+
+  /* Light Theme Brand Accent — Deep Pitch Emerald (>= 5.4:1 vs #FFFFFF) */
+  --dbp-accent: #0b7a54;
+  --dbp-accent-hover: #086344;
+  --dbp-accent-ink: #ffffff;
+  --dbp-accent-soft: rgba(11, 122, 84, 0.08);
+  --dbp-accent-border: rgba(11, 122, 84, 0.28);
+
+  /* Light Theme Shadows */
+  --dbp-shadow-sm: 0 1px 2px rgba(17, 21, 26, 0.05);
+  --dbp-shadow-md:
+    0 10px 28px -12px rgba(17, 21, 26, 0.12), 0 1px 3px rgba(17, 21, 26, 0.06);
+  --dbp-shadow-stage:
+    0 24px 60px -24px rgba(17, 21, 26, 0.2), 0 0 0 1px rgba(17, 21, 26, 0.08);
+
+  /* Map onto Starlight Core Tokens (Light) */
+  --sl-color-white: #11151a;
+  --sl-color-gray-1: #1f262e;
+  --sl-color-gray-2: #3b4450;
+  --sl-color-gray-3: #576270;
+  --sl-color-gray-4: #7b8694;
+  --sl-color-gray-5: #cfd7e0;
+  --sl-color-gray-6: #eef2f5;
+  --sl-color-gray-7: #f6f8fa;
+  --sl-color-black: #ffffff;
+
+  --sl-color-accent-low: #def4ea;
+  --sl-color-accent: #0b7a54;
+  --sl-color-accent-high: #075339;
+
+  --sl-color-text: var(--sl-color-gray-2);
+  --sl-color-text-accent: var(--dbp-accent);
+  --sl-color-text-invert: #ffffff;
+  --sl-color-bg: var(--dbp-bg-canvas);
+  --sl-color-bg-nav: var(--dbp-bg-canvas);
+  --sl-color-bg-sidebar: var(--dbp-bg-surface);
+  --sl-color-bg-inline-code: var(--sl-color-gray-6);
+  --sl-color-bg-accent: var(--dbp-accent);
+  --sl-color-hairline-light: #e2e7ec;
+  --sl-color-hairline: #e2e7ec;
+  --sl-color-hairline-shade: #e2e7ec;
+  --sl-color-backdrop-overlay: rgba(17, 21, 26, 0.45);
+}
+
+/* Wider container for splash pages (Homepage & Download page) */
+html:not([data-has-sidebar]) {
+  --sl-content-width: 72rem;
+}
+
+/* CJK typographic comfort */
+:root:lang(zh-CN),
+:lang(zh-CN) {
+  --sl-line-height: 1.78;
+}
+
+/* Respect reduced motion globally */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

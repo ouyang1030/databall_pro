@@ -1,71 +1,11 @@
 ---
-title: Databallpro
-description: 足球视频标注、战术绘图、导入追踪数据和分析结果的使用指南。
+title: DataballPro
+description: 面向足球分析师与运动科学研究人员的桌面软件：事件标注、多源追踪数据 2D 同步、球员跟随战术绘图与统计信度分析。
 template: splash
 hero:
-  tagline: 从比赛视频，到标注、战术图形和可以分析的数据。
-  image:
-    file: ../../../assets/main_dashboard.png
-  actions:
-    - text: 从这里开始
-      link: ./fundamentals/getting-started/
-      icon: right-arrow
-    - text: 在 GitHub 上查看
-      link: https://github.com/ouyang1030/DataballPro
-      icon: external
-      variant: minimal
+  tagline: 从比赛视频，到可验证的战术与表现洞察。
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components'
+import LandingSections from '../../../components/LandingSections.astro'
 
-从[最新版本页面](https://github.com/ouyang1030/DataballPro/releases/latest)下载：Windows 用 **`x64-setup.exe`**（集中管理的电脑用 MSI），Apple 芯片的 macOS 用 `.dmg`，Linux 用 `.AppImage`。
-
-## 从哪里开始？
-
-<CardGrid>
-  <Card title="基础" icon="open-book">
-    创建项目，熟悉界面，逐帧播放视频。
-
-    [开始使用 →](./fundamentals/getting-started/)
-
-  </Card>
-
-  <Card title="事件标注" icon="list-format">
-    用自己的按钮和快捷键标注事件，再到时间线上修改。
-
-    [打开 Code Window →](./annotation/code-window/)
-
-  </Card>
-
-  <Card title="战术标注" icon="pencil">
-    在片段上绘图，让图形跟随球员，或让画面定格。
-
-    [浏览效果 →](./telestration/effects/)
-
-  </Card>
-
-  <Card title="追踪数据" icon="database">
-    导入提供商数据，和视频对齐，在 2D 球场上查看。
-
-    [导入追踪数据 →](./tracking/importing/)
-
-  </Card>
-
-  <Card title="分析" icon="analytics">
-    统计、事件、跑动和位置，以及标注者之间的一致性。
-
-    [开始分析 →](./analysis/tools/)
-
-  </Card>
-
-  <Card title="导出与分享" icon="download">
-    把标注和数据导出为 CSV 或 JSON，或把片段合成一段视频。
-
-    [导出成果 →](./sharing/export/)
-
-  </Card>
-</CardGrid>
-
-## 想查某个细节？
-
-见 [CSV 格式](./reference/csv-format/)、[键盘快捷键](./reference/keyboard-shortcuts/)和[偏好设置与更新](./reference/preferences/)。
+<LandingSections />

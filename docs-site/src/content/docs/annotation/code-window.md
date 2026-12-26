@@ -3,7 +3,8 @@ title: 'The Code Window'
 description: 'Use your buttons, arrange them, load a template, and give annotations qualifiers and a team.'
 ---
 
-<!-- TODO(screenshot): Code Window in Edit mode with buttons being arranged -->
+![The Code Window in Edit mode with arranged phase buttons, qualifiers, team buttons, and the Button Properties panel](../../../assets/code_window_edit.png)
+
 <!-- TODO(screenshot): Code Window in Coding mode during playback -->
 
 The Code Window holds the buttons you annotate with. On macOS, open it from the **Code**

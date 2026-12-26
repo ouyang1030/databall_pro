@@ -1,0 +1,381 @@
+---
+import {
+  EXTERNAL_URLS,
+  localizedHref,
+  resolveLocale,
+  SITE_STRINGS,
+} from '../lib/i18n'
+
+const lang = resolveLocale(Astro.locals.starlightRoute.locale)
+const t = SITE_STRINGS[lang].downloadPage
+
+function splitInlineCode(text: string): Array<{ text: string; code: boolean }> {
+  return text
+    .split(/(`[^`]+`)/g)
+    .filter(Boolean)
+    .map(segment => {
+      if (segment.startsWith('`') && segment.endsWith('`')) {
+        return { text: segment.slice(1, -1), code: true }
+      }
+      return { text: segment, code: false }
+    })
+}
+---
+
+<div class="dbp-download not-content">
+  <div class="dbp-dl-actions">
+    <a
+      href={EXTERNAL_URLS.latestRelease}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="dbp-btn dbp-btn-primary"
+    >
+      <svg
+        width="16"
+        height="16"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="7 10 12 15 17 10"></polyline>
+        <line x1="12" y1="15" x2="12" y2="3"></line>
+      </svg>
+      <span>{t.latestReleaseCta} ↗</span>
+    </a>
+    <a
+      href={EXTERNAL_URLS.releases}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="dbp-btn dbp-btn-secondary"
+    >
+      {t.changelogCta} ↗
+    </a>
+  </div>
+
+  <!-- Platform Cards -->
+  <section class="dbp-dl-section">
+    <h2 class="dbp-dl-heading">{t.platformsHeading}</h2>
+    <div class="dbp-dl-grid">
+      {
+        t.platforms.map(plat => (
+          <article class="dbp-dl-card">
+            <div class="dbp-dl-card-head">
+              <h3>{plat.os}</h3>
+              <div class="dbp-dl-files">
+                {plat.files.map(file => (
+                  <code>{file}</code>
+                ))}
+              </div>
+            </div>
+
+            <ol class="dbp-dl-steps">
+              {plat.steps.map(step => (
+                <li>
+                  {splitInlineCode(step).map(part =>
+                    part.code ? (
+                      <code class="dbp-inline-code">{part.text}</code>
+                    ) : (
+                      part.text
+                    )
+                  )}
+                </li>
+              ))}
+            </ol>
+
+            <p class="dbp-dl-update">{plat.updateHint}</p>
+          </article>
+        ))
+      }
+    </div>
+  </section>
+
+  <!-- Compatibility Table -->
+  <section class="dbp-dl-section">
+    <h2 class="dbp-dl-heading">{t.compatibilityHeading}</h2>
+    <div class="dbp-dl-table-wrap">
+      <table class="dbp-dl-table">
+        <tbody>
+          {
+            t.compatibilityRows.map(row => (
+              <tr>
+                <th scope="row">{row.area}</th>
+                <td>{row.support}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- License + Next Step -->
+  <section class="dbp-dl-bottom">
+    <div class="dbp-dl-panel">
+      <h2>{t.licenseHeading}</h2>
+      <p>{t.licenseBody}</p>
+      <a
+        href={EXTERNAL_URLS.license}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="dbp-dl-link"
+      >
+        {t.licenseLinkLabel} ↗
+      </a>
+    </div>
+
+    <div class="dbp-dl-panel dbp-dl-panel-accent">
+      <h2>{t.nextStepHeading}</h2>
+      <p>{t.nextStepBody}</p>
+      <a
+        href={localizedHref(lang, 'fundamentals/getting-started/')}
+        class="dbp-btn dbp-btn-primary"
+      >
+        {t.nextStepCta} →
+      </a>
+    </div>
+  </section>
+</div>
+
+<style>
+  .dbp-download {
+    display: flex;
+    flex-direction: column;
+    gap: 2.75rem;
+    padding-top: 0.75rem;
+  }
+
+  .dbp-dl-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .dbp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.68rem 1.2rem;
+    border-radius: var(--dbp-radius-md);
+    font-size: 0.9rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition:
+      background-color var(--dbp-dur-fast) var(--dbp-ease),
+      border-color var(--dbp-dur-fast) var(--dbp-ease);
+  }
+
+  .dbp-btn-primary {
+    background-color: var(--dbp-accent);
+    color: var(--dbp-accent-ink);
+    border: 1px solid transparent;
+  }
+
+  .dbp-btn-primary:hover {
+    background-color: var(--dbp-accent-hover);
+  }
+
+  .dbp-btn-secondary {
+    background-color: var(--dbp-bg-surface);
+    color: var(--dbp-text-primary);
+    border: 1px solid var(--dbp-border-strong);
+  }
+
+  .dbp-btn-secondary:hover {
+    background-color: var(--dbp-bg-hover);
+  }
+
+  .dbp-dl-section {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+    padding-top: 2rem;
+    border-top: 1px solid var(--dbp-border);
+  }
+
+  .dbp-dl-heading {
+    margin: 0;
+    font-size: 1.35rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--dbp-text-primary);
+  }
+
+  .dbp-dl-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+  }
+
+  .dbp-dl-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.4rem;
+    border-radius: var(--dbp-radius-md);
+    border: 1px solid var(--dbp-border);
+    background-color: var(--dbp-bg-surface);
+  }
+
+  .dbp-dl-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.65rem;
+    padding-bottom: 0.85rem;
+    border-bottom: 1px solid var(--dbp-border);
+  }
+
+  .dbp-dl-card h3 {
+    margin: 0;
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: var(--dbp-text-primary);
+  }
+
+  .dbp-dl-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .dbp-dl-files code {
+    font-family: var(--dbp-font-mono);
+    font-size: 0.75rem;
+    padding: 0.2rem 0.5rem;
+    border-radius: var(--dbp-radius-sm);
+    background-color: var(--dbp-accent-soft);
+    border: 1px solid var(--dbp-accent-border);
+    color: var(--dbp-accent);
+  }
+
+  .dbp-dl-steps {
+    margin: 0;
+    padding-inline-start: 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    font-size: 0.885rem;
+    line-height: 1.58;
+    color: var(--dbp-text-secondary);
+    flex-grow: 1;
+  }
+
+  .dbp-inline-code {
+    font-family: var(--dbp-font-mono);
+    font-size: 0.82em;
+    padding: 0.12em 0.38em;
+    border-radius: 4px;
+    border: 1px solid var(--dbp-border);
+    background-color: var(--dbp-bg-elevated);
+    color: var(--dbp-text-primary);
+  }
+
+  .dbp-dl-update {
+    margin: 0;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--dbp-border);
+    font-family: var(--dbp-font-mono);
+    font-size: 0.75rem;
+    color: var(--dbp-text-subtle);
+  }
+
+  .dbp-dl-table-wrap {
+    overflow-x: auto;
+    border-radius: var(--dbp-radius-md);
+    border: 1px solid var(--dbp-border);
+    background-color: var(--dbp-bg-surface);
+  }
+
+  .dbp-dl-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.9rem;
+  }
+
+  .dbp-dl-table tr + tr {
+    border-top: 1px solid var(--dbp-border);
+  }
+
+  .dbp-dl-table th {
+    width: 12rem;
+    padding: 0.85rem 1.1rem;
+    text-align: start;
+    vertical-align: top;
+    font-weight: 600;
+    color: var(--dbp-text-primary);
+    background-color: var(--dbp-bg-elevated);
+    white-space: nowrap;
+  }
+
+  .dbp-dl-table td {
+    padding: 0.85rem 1.1rem;
+    line-height: 1.58;
+    color: var(--dbp-text-secondary);
+  }
+
+  .dbp-dl-bottom {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1rem;
+    padding-top: 2rem;
+    border-top: 1px solid var(--dbp-border);
+  }
+
+  .dbp-dl-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 1.5rem;
+    border-radius: var(--dbp-radius-md);
+    border: 1px solid var(--dbp-border);
+    background-color: var(--dbp-bg-surface);
+  }
+
+  .dbp-dl-panel-accent {
+    border-color: var(--dbp-accent-border);
+    background-color: var(--dbp-bg-elevated);
+  }
+
+  .dbp-dl-panel h2 {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--dbp-text-primary);
+  }
+
+  .dbp-dl-panel p {
+    margin: 0;
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: var(--dbp-text-secondary);
+  }
+
+  .dbp-dl-link {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--dbp-accent);
+    text-decoration: none;
+  }
+
+  .dbp-dl-link:hover {
+    color: var(--dbp-accent-hover);
+  }
+
+  @media (min-width: 56rem) {
+    .dbp-dl-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .dbp-dl-bottom {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+</style>

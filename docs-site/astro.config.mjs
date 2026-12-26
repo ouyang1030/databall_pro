@@ -12,32 +12,35 @@ export default defineConfig({
   base: process.env.PAGES_BASE ?? '/DataballPro',
   integrations: [
     starlight({
-      title: 'Databallpro Help Center',
+      title: 'DataballPro',
       description:
-        'Guides for annotating football video, drawing telestration, importing tracking data, and analysing the result.',
-      // The application icon, copied from src-tauri/icons. It is a raster
-      // logo with gradients, so there is no SVG source to use instead.
+        'Desktop software and documentation for football video annotation, synchronized 2D tracking data, player-following telestration, and performance analysis.',
       favicon: '/favicon.png',
+      customCss: [
+        '@fontsource-variable/geist',
+        '@fontsource-variable/geist-mono',
+        './src/styles/tokens.css',
+        './src/styles/docs.css',
+      ],
       components: {
-        // Icon-only light/dark toggle instead of the built-in Light/Dark/Auto
-        // dropdown — see the component for why a full override was needed.
-        ThemeSelect: './src/components/ThemeSelect.astro',
-        // Sizes the hero image by its real aspect ratio and larger — see the
-        // component for why a full override was needed.
+        Head: './src/components/Head.astro',
+        Header: './src/components/Header.astro',
         Hero: './src/components/Hero.astro',
+        PageTitle: './src/components/PageTitle.astro',
+        ThemeSelect: './src/components/ThemeSelect.astro',
+        MobileMenuFooter: './src/components/MobileMenuFooter.astro',
+        Footer: './src/components/Footer.astro',
       },
       social: [
         {
           icon: 'github',
           label: 'GitHub',
-          // Readers of the help center can only see the public repo.
+          // Readers of the website can only see the public releases repo.
           href: 'https://github.com/ouyang1030/DataballPro',
         },
       ],
       // English stays at the root (`/DataballPro/`), the translations live
-      // under `/zh-cn/` and `/de/`. Pages that have no translation yet fall
-      // back to the English text with a notice, so listing a locale here is
-      // safe before src/content/docs/<locale>/ exists.
+      // under `/zh-cn/` and `/de/`.
       defaultLocale: 'root',
       locales: {
         root: { label: 'English', lang: 'en' },

@@ -1017,6 +1017,15 @@ mod tests {
             })
         }
 
+        /// None if FFmpeg is missing or older than version 8. FFmpeg 6 lays drawings on an HD clip
+        /// in the colours of SD, and starts a Matroska clip with sound one picture late.
+        fn with_ffmpeg_8() -> Option<Self> {
+            Some(Self {
+                ffmpeg: hdr_clip::ffmpeg()?,
+                folder: tempfile::tempdir().unwrap(),
+            })
+        }
+
         fn file(&self, name: &str) -> PathBuf {
             self.folder.path().join(name)
         }
@@ -1174,6 +1183,9 @@ mod tests {
             ("ntsc.mkv", "30000/1001", NTSC),
             ("50.mp4", "50", 50.0),
         ] {
+            if name.ends_with(".mkv") && Bench::with_ffmpeg_8().is_none() {
+                continue;
+            }
             let clip = bench.numbered_clip(name, rate, 60.0 / fps, 60.0 / fps);
             for freezes in [
                 vec![],
@@ -1318,7 +1330,9 @@ mod tests {
 
     #[test]
     fn drawings_keep_their_colours_on_an_hd_clip_without_a_colour_tag() {
-        let Some(bench) = Bench::new() else { return };
+        let Some(bench) = Bench::with_ffmpeg_8() else {
+            return;
+        };
         const COLOURS: [(&str, [u8; 3]); 4] = [
             ("0xFF0000", [255, 0, 0]),
             ("0x22C55E", [34, 197, 94]),
@@ -1372,24 +1386,24 @@ mod tests {
 
     #[test]
     fn drawings_keep_their_colours_on_an_hdr_clip() {
-        let Some(ffmpeg) = hdr_clip::ffmpeg() else {
+        let Some(bench) = Bench::with_ffmpeg_8() else {
             return;
         };
-        let folder = tempfile::tempdir().unwrap();
-        let bench = Bench { ffmpeg, folder };
         let clip = bench.file("clip.mp4");
         hdr_clip::make(&bench.ffmpeg, &clip, "1280x720");
-        // Four squares on the white column of the clip, and what they are there.
-        const SQUARES: [(&str, [u8; 3]); 4] = [
-            ("white", [255, 255, 255]),
-            ("0xFACC15", [250, 204, 21]),
-            ("0xFF0000", [255, 0, 0]),
-            ("0x2563EB@0.5", [104, 136, 204]),
+        // Four squares on the white column of the clip, what they are there, and how exactly. The
+        // clip shows through the last one, which is as exact as the clip in `assert_colours`:
+        // FFmpeg rounds differently on Intel and Apple processors.
+        const SQUARES: [(&str, [u8; 3], u8); 4] = [
+            ("white", [255, 255, 255], 2),
+            ("0xFACC15", [250, 204, 21], 2),
+            ("0xFF0000", [255, 0, 0], 2),
+            ("0x2563EB@0.5", [104, 136, 204], 4),
         ];
         let squares: String = SQUARES
             .iter()
             .enumerate()
-            .map(|(n, (colour, _))| {
+            .map(|(n, (colour, ..))| {
                 format!(
                     ",drawbox=x=0:y={}:w=320:h=80:c={colour}:t=fill:replace=1",
                     n * 80
@@ -1416,11 +1430,14 @@ mod tests {
             assert_eq!(exported.len(), pictures * 1280 * 720 * 3);
             for picture in exported.chunks_exact(1280 * 720 * 3) {
                 hdr_clip::assert_colours(picture, 1280, 720);
-                for (n, (name, colour)) in SQUARES.iter().enumerate() {
+                for (n, (name, colour, tolerance)) in SQUARES.iter().enumerate() {
                     let at = ((n * 80 + 40) * 1280 + 160) * 3;
                     let shown = &picture[at..at + 3];
                     assert!(
-                        shown.iter().zip(colour).all(|(a, b)| a.abs_diff(*b) <= 2),
+                        shown
+                            .iter()
+                            .zip(colour)
+                            .all(|(a, b)| a.abs_diff(*b) <= *tolerance),
                         "{name}: {shown:?}"
                     );
                 }

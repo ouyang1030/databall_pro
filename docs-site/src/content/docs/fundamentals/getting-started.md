@@ -3,7 +3,7 @@ title: 'Getting Started'
 description: 'Create a project from a video or a live source, open it again, and move it to another computer.'
 ---
 
-<!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
+![The Welcome screen with New Project, Open Project, and the Recent Projects list](../../../assets/welcome_screen.png)
 
 A project is one folder on your computer. It holds your annotations, clips and tracking
 data, and remembers where the match video is.
@@ -26,7 +26,7 @@ problems when recording or playing.
 
 ## Record a live match
 
-<!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
+![The New Live Project dialog showing the Web Player, Stream URL, and Capture Device picker and Preview toggle](../../../assets/live_capture.png)
 
 1. Click **New Project**, then **Live**.
 2. Enter a name and a location as above, and choose the source:

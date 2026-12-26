@@ -22,7 +22,7 @@ Counts annotations or the provider's events. Choose one **Data source**.
 Click down to single clips to watch them. **Play continuously** plays them one after
 another; **Go to timeline** shows the moment in the main video.
 
-![A sunburst chart of match annotations, with categories inside and labels outside](../../../assets/sunburst.png)
+![Descriptive Statistics Distribution view showing phase duration breakdown, clip list, and video preview](../../../assets/descriptive_stats.png)
 
 ![A Sankey diagram of the transitions between the four match phases](../../../assets/transition_sankey.png)
 
@@ -48,6 +48,8 @@ the list, to watch the event with up to 3 seconds before and after.
    area you draw. **Outside** reverses the choice. The buttons below hold common
    questions, such as passes into the attacking third.
 3. Click a number in the table to see only those passes, and a pass to watch it.
+
+![Event Explorer Passes view showing pass routes on the pitch, completion statistics, pass list, and clip preview](../../../assets/event_passes.png)
 
 | Measure               | Meaning                                                                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -79,6 +81,8 @@ A CSV names no team for an event. Passes and dribbles take it from the possessio
 shots from the attacking direction.
 
 ## Physical Metrics
+
+![Physical Metrics Players table showing total distance, speed-zone distances, and max and average speed](../../../assets/physical_metrics.png)
 
 | View                    | Shows                                                                                        |
 | ----------------------- | -------------------------------------------------------------------------------------------- |
@@ -137,7 +141,9 @@ Choose a player on the left. Both teams attack to the right.
 
 The two buttons above the map copy the picture or save it as a PNG file.
 
-![A player heatmap on the pitch](../../../assets/player_heatmap.png)
+![A player heatmap on the pitch with the player list and smoothing slider](../../../assets/player_heatmap.png)
+
+![Player Heatmap Areas view highlighting the right wing occupancy share and duration](../../../assets/player_areas.png)
 
 ## Compare periods or players
 

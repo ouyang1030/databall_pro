@@ -1,161 +1,701 @@
 ---
-// Overrides Starlight's built-in Hero to fix two things with the framed
-// MacBook screenshot used as the splash-page image:
-//
-// 1. The default hero hardcodes the generated image to a 400x400 square
-//    (Astro's `cover` fit then crops a non-square source to fill that box),
-//    which sliced the top/bottom off the laptop mockup. Passing only `width`
-//    lets Astro infer `height` from the source's real aspect ratio instead.
-// 2. The display size is bumped up (wider image column + larger max-width
-//    caps below) since a laptop mockup reads better bigger than the default
-//    hero image size, which was tuned for a small logo/illustration.
-//
-// `Icon` and `LinkButton` are re-imported from the public
-// `@astrojs/starlight/components` entry point rather than Starlight's
-// internal relative paths, which aren't part of its public API and could
-// move without notice. `PAGE_TITLE_ID` has no such public export — it's
-// Starlight's stable, versioned id for the "skip to content" anchor, so it's
-// inlined here instead of reaching into the package's private `constants.ts`.
 import { Image } from 'astro:assets'
-import { LinkButton, Icon } from '@astrojs/starlight/components'
-import DraftContentNotice from 'virtual:starlight/components/DraftContentNotice'
+import workspaceImg from '../assets/workspace.png'
+import eventDistImg from '../assets/event_distribution.png'
+import eventPassesImg from '../assets/event_passes.png'
+import physicalMetricsImg from '../assets/physical_metrics.png'
+import playerAreasImg from '../assets/player_areas.png'
+import { localizedHref, resolveLocale, SITE_STRINGS } from '../lib/i18n'
 
 const PAGE_TITLE_ID = '_top'
+const { locale } = Astro.locals.starlightRoute
+const lang = resolveLocale(locale)
+const h = SITE_STRINGS[lang].hero
 
-const { data } = Astro.locals.starlightRoute.entry
-const { title = data.title, tagline, image, actions = [] } = data.hero || {}
-
-const imageAttrs = {
-  loading: 'eager' as const,
-  decoding: 'async' as const,
-  width: 900,
-  alt: image?.alt || '',
-}
-
-let darkImage: ImageMetadata | undefined
-let lightImage: ImageMetadata | undefined
-let rawHtml: string | undefined
-if (image) {
-  if ('file' in image) {
-    darkImage = image.file
-  } else if ('dark' in image) {
-    darkImage = image.dark
-    lightImage = image.light
-  } else {
-    rawHtml = image.html
-  }
-}
+const base = import.meta.env.BASE_URL.replace(/\/$/, '')
+const downloadHref = localizedHref(lang, 'download/')
+const docsHref = localizedHref(lang, 'fundamentals/getting-started/')
 ---
 
-<div class="hero">
-  {
-    darkImage && (
-      <Image src={darkImage} {...imageAttrs} class:list={{ 'light:sl-hidden': Boolean(lightImage) }} />
-    )
-  }
-  {lightImage && <Image src={lightImage} {...imageAttrs} class="dark:sl-hidden" />}
-  {rawHtml && <div class="hero-html sl-flex" set:html={rawHtml} />}
-  <div class="sl-flex stack">
-    <div class="sl-flex copy">
-      <h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
-      {data.draft && <DraftContentNotice />}
-      {tagline && <div class="tagline" set:html={tagline} />}
-    </div>
-    {
-      actions.length > 0 && (
-        <div class="sl-flex actions">
-          {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
-            <LinkButton {href} {variant} icon={icon?.name} class:list={[className]} {...attrs}>
-              {text}
-              {icon?.html && <Fragment set:html={icon.html} />}
-            </LinkButton>
-          ))}
-        </div>
-      )
-    }
+<section class="dbp-hero not-content">
+  <!-- Subtle architectural pitch-geometry backdrop -->
+  <div class="dbp-hero-backdrop" aria-hidden="true">
+    <svg
+      class="dbp-pitch-motif"
+      viewBox="0 0 1200 520"
+      fill="none"
+      preserveAspectRatio="xMidYMin slice"
+    >
+      <rect x="60" y="24" width="1080" height="472" stroke="currentColor" stroke-width="1"></rect>
+      <line x1="600" y1="24" x2="600" y2="496" stroke="currentColor" stroke-width="1"></line>
+      <circle cx="600" cy="260" r="88" stroke="currentColor" stroke-width="1"></circle>
+      <circle cx="600" cy="260" r="3" fill="currentColor"></circle>
+      <rect x="60" y="136" width="150" height="248" stroke="currentColor" stroke-width="1"></rect>
+      <rect x="990" y="136" width="150" height="248" stroke="currentColor" stroke-width="1"></rect>
+      <line
+        x1="420"
+        y1="24"
+        x2="420"
+        y2="496"
+        stroke="currentColor"
+        stroke-width="1"
+        stroke-dasharray="4 6"
+      ></line>
+      <line
+        x1="780"
+        y1="24"
+        x2="780"
+        y2="496"
+        stroke="currentColor"
+        stroke-width="1"
+        stroke-dasharray="4 6"
+      ></line>
+    </svg>
   </div>
-</div>
+
+  <div class="dbp-hero-copy">
+    <h1 id={PAGE_TITLE_ID} data-page-title class="dbp-hero-title">
+      {h.headline}
+    </h1>
+    <p class="dbp-hero-sub">{h.subheadline}</p>
+
+    <div class="dbp-hero-actions">
+      <a href={downloadHref} class="dbp-btn dbp-btn-primary">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="7 10 12 15 17 10"></polyline>
+          <line x1="12" y1="15" x2="12" y2="3"></line>
+        </svg>
+        <span>{h.primaryCta}</span>
+      </a>
+      <a href={docsHref} class="dbp-btn dbp-btn-secondary">
+        <span>{h.secondaryCta}</span>
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M5 12h14"></path>
+          <path d="m12 5 7 7-7 7"></path>
+        </svg>
+      </a>
+    </div>
+  </div>
+
+  <!-- Interactive Panoramic Product Showcase -->
+  <dbp-product-stage class="dbp-stage-wrap">
+    <div class="dbp-stage-tabs" role="tablist" aria-label="Product previews">
+      <button
+        type="button"
+        role="tab"
+        id="tab-workspace"
+        aria-controls="panel-workspace"
+        aria-selected="true"
+        data-stage-tab="workspace"
+        class="dbp-stage-tab is-active"
+      >
+        {h.tabs.workspace}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="tab-pitch"
+        aria-controls="panel-pitch"
+        aria-selected="false"
+        tabindex="-1"
+        data-stage-tab="pitch"
+        class="dbp-stage-tab"
+      >
+        {h.tabs.pitch}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        id="tab-analytics"
+        aria-controls="panel-analytics"
+        aria-selected="false"
+        tabindex="-1"
+        data-stage-tab="analytics"
+        class="dbp-stage-tab"
+      >
+        {h.tabs.analytics}
+      </button>
+    </div>
+
+    <div class="dbp-window-frame">
+      <!-- Panel 1: Integrated Workspace -->
+      <div
+        id="panel-workspace"
+        role="tabpanel"
+        aria-labelledby="tab-workspace"
+        data-stage-panel="workspace"
+        class="dbp-stage-panel"
+      >
+        <Image
+          src={workspaceImg}
+          alt={h.alts.workspace}
+          width={1440}
+          loading="eager"
+          decoding="async"
+          fetchpriority="high"
+          class="dbp-stage-img"
+        />
+      </div>
+
+      <!-- Panel 2: Live 2D Pitch Animations (Voronoi / Convex Hull) -->
+      <div
+        id="panel-pitch"
+        role="tabpanel"
+        aria-labelledby="tab-pitch"
+        data-stage-panel="pitch"
+        class="dbp-stage-panel"
+        hidden
+      >
+        <div class="dbp-subbar">
+          <div class="dbp-subbar-group" role="group" aria-label="Pitch overlay">
+            <button
+              type="button"
+              class="dbp-subpill is-active"
+              data-pitch-mode="voronoi"
+              aria-pressed="true"
+            >
+              {h.pitchToggle.voronoi}
+            </button>
+            <button
+              type="button"
+              class="dbp-subpill"
+              data-pitch-mode="hull"
+              aria-pressed="false"
+            >
+              {h.pitchToggle.convexHull}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="dbp-play-btn"
+            data-pitch-play-toggle
+            data-label-play={h.pitchToggle.play}
+            data-label-pause={h.pitchToggle.pause}
+          >
+            {h.pitchToggle.pause}
+          </button>
+        </div>
+
+        <div class="dbp-pitch-media-box">
+          <video
+            class="dbp-stage-video"
+            data-pitch-video="voronoi"
+            loop
+            muted
+            playsinline
+            preload="none"
+            width="1356"
+            height="912"
+            poster={`${base}/videos/voronoi.webp`}
+            src={`${base}/videos/voronoi.mp4`}
+            aria-label={h.alts.voronoi}
+          ></video>
+          <video
+            class="dbp-stage-video"
+            data-pitch-video="hull"
+            loop
+            muted
+            playsinline
+            preload="none"
+            width="1356"
+            height="912"
+            poster={`${base}/videos/convex-hull.webp`}
+            src={`${base}/videos/convex-hull.mp4`}
+            aria-label={h.alts.convexHull}
+            hidden
+          ></video>
+        </div>
+      </div>
+
+      <!-- Panel 3: Performance Analytics (Events / Passes / Physical / Areas) -->
+      <div
+        id="panel-analytics"
+        role="tabpanel"
+        aria-labelledby="tab-analytics"
+        data-stage-panel="analytics"
+        class="dbp-stage-panel"
+        hidden
+      >
+        <div class="dbp-subbar">
+          <div class="dbp-subbar-group" role="group" aria-label="Analytics view">
+            <button
+              type="button"
+              class="dbp-subpill is-active"
+              data-analytics-mode="events"
+              aria-pressed="true"
+            >
+              {h.analyticsToggle.events}
+            </button>
+            <button
+              type="button"
+              class="dbp-subpill"
+              data-analytics-mode="passes"
+              aria-pressed="false"
+            >
+              {h.analyticsToggle.passes}
+            </button>
+            <button
+              type="button"
+              class="dbp-subpill"
+              data-analytics-mode="physical"
+              aria-pressed="false"
+            >
+              {h.analyticsToggle.physical}
+            </button>
+            <button
+              type="button"
+              class="dbp-subpill"
+              data-analytics-mode="areas"
+              aria-pressed="false"
+            >
+              {h.analyticsToggle.areas}
+            </button>
+          </div>
+        </div>
+
+        <div class="dbp-analytics-media-box">
+          <Image
+            src={eventDistImg}
+            alt={h.alts.events}
+            width={1440}
+            loading="lazy"
+            decoding="async"
+            class="dbp-stage-img dbp-analytics-img"
+            data-analytics-img="events"
+          />
+          <Image
+            src={eventPassesImg}
+            alt={h.alts.passes}
+            width={1440}
+            loading="lazy"
+            decoding="async"
+            class="dbp-stage-img dbp-analytics-img"
+            data-analytics-img="passes"
+            hidden
+          />
+          <Image
+            src={physicalMetricsImg}
+            alt={h.alts.physical}
+            width={1440}
+            loading="lazy"
+            decoding="async"
+            class="dbp-stage-img dbp-analytics-img"
+            data-analytics-img="physical"
+            hidden
+          />
+          <Image
+            src={playerAreasImg}
+            alt={h.alts.areas}
+            width={1440}
+            loading="lazy"
+            decoding="async"
+            class="dbp-stage-img dbp-analytics-img"
+            data-analytics-img="areas"
+            hidden
+          />
+        </div>
+      </div>
+    </div>
+  </dbp-product-stage>
+</section>
+
+<script>
+  class DbpProductStage extends HTMLElement {
+    constructor() {
+      super()
+      const tabs = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-stage-tab]')
+      )
+      const panels = Array.from(
+        this.querySelectorAll<HTMLElement>('[data-stage-panel]')
+      )
+      const pitchBtns = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-pitch-mode]')
+      )
+      const pitchVideos = Array.from(
+        this.querySelectorAll<HTMLVideoElement>('[data-pitch-video]')
+      )
+      const playToggle = this.querySelector<HTMLButtonElement>(
+        '[data-pitch-play-toggle]'
+      )
+      const analyticsBtns = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-analytics-mode]')
+      )
+      const analyticsImgs = Array.from(
+        this.querySelectorAll<HTMLImageElement>('[data-analytics-img]')
+      )
+
+      const prefersReducedMotion = window.matchMedia(
+        '(prefers-reduced-motion: reduce)'
+      ).matches
+
+      let activePitchMode = 'voronoi'
+      let userPaused = prefersReducedMotion
+
+      const syncPitchVideo = (tabIsPitch: boolean) => {
+        pitchVideos.forEach(v => {
+          const match = v.dataset.pitchVideo === activePitchMode
+          v.hidden = !match
+          if (tabIsPitch && match && !userPaused) {
+            v.play().catch(() => {})
+          } else {
+            v.pause()
+          }
+        })
+        if (playToggle) {
+          playToggle.textContent = userPaused
+            ? playToggle.dataset.labelPlay || 'Play'
+            : playToggle.dataset.labelPause || 'Pause'
+        }
+      }
+
+      const activateTab = (target: string) => {
+        tabs.forEach(tab => {
+          const active = tab.dataset.stageTab === target
+          tab.classList.toggle('is-active', active)
+          tab.setAttribute('aria-selected', String(active))
+          tab.tabIndex = active ? 0 : -1
+        })
+        panels.forEach(panel => {
+          panel.hidden = panel.dataset.stagePanel !== target
+        })
+        syncPitchVideo(target === 'pitch')
+      }
+
+      tabs.forEach((tab, idx) => {
+        tab.addEventListener('click', () => {
+          if (tab.dataset.stageTab) activateTab(tab.dataset.stageTab)
+        })
+        tab.addEventListener('keydown', e => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault()
+            const next =
+              (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) %
+              tabs.length
+            const nextTab = tabs[next]
+            nextTab?.focus()
+            if (nextTab?.dataset.stageTab) activateTab(nextTab.dataset.stageTab)
+          }
+        })
+      })
+
+      pitchBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          activePitchMode = btn.dataset.pitchMode || 'voronoi'
+          pitchBtns.forEach(b => {
+            const active = b.dataset.pitchMode === activePitchMode
+            b.classList.toggle('is-active', active)
+            b.setAttribute('aria-pressed', String(active))
+          })
+          syncPitchVideo(true)
+        })
+      })
+
+      playToggle?.addEventListener('click', () => {
+        userPaused = !userPaused
+        syncPitchVideo(true)
+      })
+
+      analyticsBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+          const mode = btn.dataset.analyticsMode || 'events'
+          analyticsBtns.forEach(b => {
+            const active = b.dataset.analyticsMode === mode
+            b.classList.toggle('is-active', active)
+            b.setAttribute('aria-pressed', String(active))
+          })
+          analyticsImgs.forEach(img => {
+            img.hidden = img.dataset.analyticsImg !== mode
+          })
+        })
+      })
+    }
+  }
+
+  if (!customElements.get('dbp-product-stage')) {
+    customElements.define('dbp-product-stage', DbpProductStage)
+  }
+</script>
 
 <style>
-  @layer starlight.core {
-    .hero {
-      display: grid;
-      grid-template-columns: 100%;
-      align-items: center;
-      gap: 1rem;
-      padding-bottom: 1rem;
-    }
+  .dbp-hero {
+    position: relative;
+    padding-top: clamp(2.75rem, 5.5vw, 4.75rem);
+    padding-bottom: clamp(2.5rem, 4vw, 3.75rem);
+    overflow-x: clip;
+  }
 
-    .hero > img,
-    .hero > .hero-html {
-      object-fit: contain;
-      /* Bumped from the default min(70%, 20rem) — a laptop mockup wants more
-         room than the small logo/illustration this size was tuned for. */
-      width: min(85%, 30rem);
-      height: auto;
-      margin-inline: auto;
-    }
+  .dbp-hero-backdrop {
+    position: absolute;
+    inset: 0 -2rem auto;
+    height: 30rem;
+    pointer-events: none;
+    overflow: hidden;
+    mask-image: radial-gradient(
+      ellipse 78% 72% at 50% 24%,
+      black 20%,
+      transparent 100%
+    );
+    -webkit-mask-image: radial-gradient(
+      ellipse 78% 72% at 50% 24%,
+      black 20%,
+      transparent 100%
+    );
+  }
 
-    .stack {
-      flex-direction: column;
-      gap: clamp(1.5rem, calc(1.5rem + 1vw), 2rem);
-      text-align: center;
-    }
+  .dbp-pitch-motif {
+    width: 100%;
+    height: 100%;
+    color: var(--dbp-text-primary);
+    opacity: 0.055;
+  }
 
-    .copy {
-      flex-direction: column;
-      gap: 1rem;
-      align-items: center;
-    }
+  .dbp-hero-copy {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    max-width: 46rem;
+    margin-inline: auto;
+    gap: 1.05rem;
+  }
 
-    .copy > * {
-      max-width: 50ch;
-    }
+  .dbp-hero-title {
+    margin: 0;
+    font-size: clamp(2.2rem, 1.45rem + 3.2vw, 3.7rem);
+    line-height: 1.06;
+    letter-spacing: -0.032em;
+    font-weight: 600;
+    color: var(--dbp-text-primary);
+    text-wrap: balance;
+  }
 
-    h1 {
-      font-size: clamp(var(--sl-text-3xl), calc(0.25rem + 5vw), var(--sl-text-6xl));
-      line-height: var(--sl-line-height-headings);
-      font-weight: 600;
-      color: var(--sl-color-white);
-    }
+  .dbp-hero-sub {
+    margin: 0;
+    font-size: clamp(1rem, 0.94rem + 0.3vw, 1.125rem);
+    line-height: 1.58;
+    color: var(--dbp-text-secondary);
+    max-width: 38rem;
+    text-wrap: pretty;
+  }
 
-    .tagline {
-      font-size: clamp(var(--sl-text-base), calc(0.0625rem + 2vw), var(--sl-text-xl));
-      color: var(--sl-color-gray-2);
-    }
+  .dbp-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    padding-top: 0.45rem;
+  }
 
-    .actions {
-      gap: 1rem 2rem;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
+  .dbp-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.7rem 1.25rem;
+    border-radius: var(--dbp-radius-md);
+    font-size: 0.925rem;
+    font-weight: 500;
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+      background-color var(--dbp-dur-fast) var(--dbp-ease),
+      border-color var(--dbp-dur-fast) var(--dbp-ease),
+      color var(--dbp-dur-fast) var(--dbp-ease);
+  }
 
-    @media (min-width: 50rem) {
-      .hero {
-        /* Was 7fr 4fr — the wider laptop mockup gets more of the row. */
-        grid-template-columns: 6fr 5fr;
-        gap: 3%;
-        padding-block: clamp(2.5rem, calc(1rem + 10vmin), 10rem);
-      }
+  .dbp-btn-primary {
+    background-color: var(--dbp-accent);
+    color: var(--dbp-accent-ink);
+    border: 1px solid transparent;
+  }
 
-      .hero > img,
-      .hero > .hero-html {
-        order: 2;
-        /* Was min(100%, 25rem). */
-        width: min(100%, 34rem);
-      }
+  .dbp-btn-primary:hover {
+    background-color: var(--dbp-accent-hover);
+  }
 
-      .stack {
-        text-align: start;
-      }
+  .dbp-btn-secondary {
+    background-color: var(--dbp-bg-surface);
+    color: var(--dbp-text-primary);
+    border: 1px solid var(--dbp-border-strong);
+  }
 
-      .copy {
-        align-items: flex-start;
-      }
+  .dbp-btn-secondary:hover {
+    background-color: var(--dbp-bg-hover);
+    border-color: var(--dbp-text-subtle);
+  }
 
-      .actions {
-        justify-content: flex-start;
-      }
-    }
+  /* Panoramic Showcase Stage */
+  .dbp-stage-wrap {
+    position: relative;
+    display: block;
+    margin-top: clamp(2.25rem, 4.5vw, 3.25rem);
+  }
+
+  .dbp-stage-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: fit-content;
+    max-width: 100%;
+    gap: 0.25rem;
+    padding: 0.25rem;
+    border-radius: var(--dbp-radius-md);
+    border: 1px solid var(--dbp-border);
+    background-color: var(--dbp-bg-surface);
+    margin: 0 auto 1rem;
+  }
+
+  .dbp-stage-tab {
+    padding: 0.4rem 0.9rem;
+    border-radius: var(--dbp-radius-sm);
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--dbp-text-secondary);
+    font-size: 0.84rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color var(--dbp-dur-fast) var(--dbp-ease),
+      border-color var(--dbp-dur-fast) var(--dbp-ease),
+      color var(--dbp-dur-fast) var(--dbp-ease);
+  }
+
+  .dbp-stage-tab:hover {
+    color: var(--dbp-text-primary);
+  }
+
+  .dbp-stage-tab.is-active {
+    background-color: var(--dbp-bg-elevated);
+    border-color: var(--dbp-border-strong);
+    color: var(--dbp-text-primary);
+  }
+
+  .dbp-window-frame {
+    border-radius: var(--dbp-radius-lg);
+    border: 1px solid var(--dbp-border-strong);
+    background-color: #0a0c10;
+    box-shadow: var(--dbp-shadow-stage);
+    overflow: hidden;
+  }
+
+  .dbp-stage-panel {
+    background-color: #0a0c10;
+  }
+
+  .dbp-stage-img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .dbp-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.6rem 0.9rem;
+    background-color: #0f1319;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .dbp-subbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .dbp-subpill {
+    padding: 0.32rem 0.7rem;
+    border-radius: var(--dbp-radius-sm);
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: #9ba4ae;
+    font-size: 0.8rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      background-color var(--dbp-dur-fast) var(--dbp-ease),
+      color var(--dbp-dur-fast) var(--dbp-ease),
+      border-color var(--dbp-dur-fast) var(--dbp-ease);
+  }
+
+  .dbp-subpill:hover {
+    color: #f3f5f7;
+  }
+
+  .dbp-subpill.is-active {
+    background-color: rgba(34, 197, 139, 0.14);
+    border-color: rgba(34, 197, 139, 0.4);
+    color: #3cd49d;
+  }
+
+  .dbp-play-btn {
+    padding: 0.32rem 0.7rem;
+    border-radius: var(--dbp-radius-sm);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background-color: #161b23;
+    color: #d7dee6;
+    font-family: var(--dbp-font-mono);
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+
+  .dbp-play-btn:hover {
+    border-color: rgba(255, 255, 255, 0.28);
+    color: #ffffff;
+  }
+
+  .dbp-pitch-media-box,
+  .dbp-analytics-media-box {
+    padding: clamp(0.75rem, 2vw, 1.5rem);
+    display: flex;
+    justify-content: center;
+    background-color: #0a0c10;
+  }
+
+  .dbp-stage-panel[hidden],
+  .dbp-stage-video[hidden],
+  .dbp-stage-img[hidden] {
+    display: none;
+  }
+
+  .dbp-stage-video {
+    width: 100%;
+    max-width: 56rem;
+    height: auto;
+    border-radius: var(--dbp-radius-sm);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    display: block;
+  }
+
+  .dbp-analytics-img {
+    width: 100%;
+    max-width: 60rem;
+    height: auto;
+    border-radius: var(--dbp-radius-sm);
   }
 </style>

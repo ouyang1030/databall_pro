@@ -51,7 +51,7 @@ description: '在时间线上修改、筛选和回看标注。'
 
 ## 从矩阵播放片段
 
-<!-- TODO(screenshot): Matrix window with a filter, a highlighted number and the playlist bar -->
+![矩阵窗口，按行统计各比赛阶段类别与各列附加标签计数，顶部提供筛选、分组与复制按钮](../../../../assets/matrix_window.png)
 
 工具栏或「**代码**」菜单里的「**打开矩阵**」会在单独的窗口里统计每一行有多少个附加标签。
 

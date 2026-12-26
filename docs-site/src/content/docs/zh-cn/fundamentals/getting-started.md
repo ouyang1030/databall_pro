@@ -3,7 +3,7 @@ title: '快速上手'
 description: '从视频或直播创建项目，重新打开项目，把项目搬到另一台电脑。'
 ---
 
-<!-- TODO(screenshot): Welcome screen with the Recent Projects list -->
+![欢迎界面，包含新建项目、打开项目按钮以及最近的项目列表](../../../../assets/welcome_screen.png)
 
 一个项目就是电脑上的一个文件夹。里面有你的标注、片段和追踪数据，并记住比赛视频在哪里。
 
@@ -21,7 +21,7 @@ description: '从视频或直播创建项目，重新打开项目，把项目搬
 
 ## 录制直播
 
-<!-- TODO(screenshot): Live Capture dialog showing the source picker and preview toggle -->
+![新建直播项目对话框，展示网页播放器、网络流地址、捕获设备选择器与预览开关](../../../../assets/live_capture.png)
 
 1. 点击「**新建项目**」，再点「**直播**」。
 2. 同样填写名称和位置，然后选择来源：

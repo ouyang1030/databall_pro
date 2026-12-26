@@ -164,6 +164,13 @@ the pictures for player detection. The original stays as it is.
   their pictures arrive without them.
 - It needs FFmpeg 8 or later. With an older one the job fails, and never writes wrong colours.
   The tests for it do nothing there: `ci.yml` leaves them out, `build-ffmpeg.yml` runs them.
+- Version 8.0 converts, but too bright. The tests pass from 8.1 on.
+
+## Drawings with an older FFmpeg
+
+We ship FFmpeg 9. With an installed one older than 8.1, drawings on an HD clip can be slightly off
+in colour, and on a Matroska clip with sound they lie one picture early. The tests for both do
+nothing before version 8, like those for HDR.
 
 ## Live capture
 

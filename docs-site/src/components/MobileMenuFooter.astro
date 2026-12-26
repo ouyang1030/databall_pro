@@ -1,0 +1,87 @@
+---
+import LanguageSelect from 'virtual:starlight/components/LanguageSelect'
+import SocialIcons from 'virtual:starlight/components/SocialIcons'
+import ThemeSelect from 'virtual:starlight/components/ThemeSelect'
+import {
+  EXTERNAL_URLS,
+  localizedHref,
+  resolveLocale,
+  SITE_STRINGS,
+} from '../lib/i18n'
+
+const lang = resolveLocale(Astro.locals.starlightRoute.locale)
+const t = SITE_STRINGS[lang]
+---
+
+<div class="dbp-mobile-footer">
+  <div class="dbp-mobile-quicklinks">
+    <a href={localizedHref(lang, '')}>{t.brandName}</a>
+    <a href={localizedHref(lang, 'download/')}>{t.nav.download}</a>
+    <a
+      href={EXTERNAL_URLS.releases}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {t.nav.changelog} ↗
+    </a>
+  </div>
+  <div class="mobile-preferences sl-flex">
+    <div class="social-icons">
+      <SocialIcons />
+    </div>
+    <div class="dbp-mobile-right">
+      <ThemeSelect />
+      <LanguageSelect />
+    </div>
+  </div>
+</div>
+
+<style>
+  @layer starlight.core {
+    .dbp-mobile-footer {
+      border-top: 1px solid var(--dbp-border);
+      padding-top: 0.75rem;
+      margin-top: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .dbp-mobile-quicklinks {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+      font-size: 0.85rem;
+    }
+
+    .dbp-mobile-quicklinks a {
+      color: var(--dbp-text-secondary);
+      text-decoration: none;
+      font-weight: 500;
+    }
+
+    .dbp-mobile-quicklinks a:hover {
+      color: var(--dbp-accent);
+    }
+
+    .mobile-preferences {
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      column-gap: 1rem;
+      padding-block: 0.5rem;
+    }
+
+    .social-icons {
+      display: flex;
+      gap: 0.75rem;
+      align-items: center;
+    }
+
+    .dbp-mobile-right {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+  }
+</style>

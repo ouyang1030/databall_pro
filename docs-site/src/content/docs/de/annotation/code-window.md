@@ -3,7 +3,8 @@ title: 'Das Code Window'
 description: 'Deine Schaltflächen benutzen, anordnen und als Vorlage laden, und Annotationen Zusatzmerkmale und ein Team geben.'
 ---
 
-<!-- TODO(screenshot): Code Window in Edit mode with buttons being arranged -->
+![Das Code Window im Bearbeitungsmodus mit angeordneten Phasen-Schaltflächen, Zusatzmerkmalen, Team-Schaltflächen und dem Eigenschaftenbereich](../../../../assets/code_window_edit.png)
+
 <!-- TODO(screenshot): Code Window in Coding mode during playback -->
 
 Das Code Window enthält die Schaltflächen, mit denen du annotierst. Unter macOS öffnest du

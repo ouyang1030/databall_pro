@@ -1,0 +1,217 @@
+/* ==========================================================================
+   DataballPro Documentation & Global Chrome Styling
+   Refines Starlight typography, sidebar rail, media framing, tables, kbd,
+   code blocks, search dialog, and responsive splash pages.
+   ========================================================================== */
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+/* Crisp keyboard focus indicators across the whole site */
+:focus-visible {
+  outline: 2px solid var(--dbp-accent);
+  outline-offset: 2px;
+}
+
+/* Ensure HTML hidden attribute always wins over component display rules */
+[hidden] {
+  display: none !important;
+}
+
+/* Glass-subtle translucent sticky header (replaces opaque Starlight bar) */
+header.header {
+  background-color: var(--dbp-bg-nav) !important;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--dbp-border) !important;
+}
+
+/* Clean full-bleed feel on splash pages without double vertical gap or stray divider */
+html:not([data-has-sidebar]) .content-panel {
+  padding-block: 0;
+}
+
+html:not([data-has-sidebar]) .content-panel + .content-panel {
+  border-top: 0;
+}
+
+html:not([data-has-sidebar]) .sl-container > * + * {
+  margin-top: 0;
+}
+
+html:not([data-has-sidebar]) main {
+  padding-bottom: 0;
+}
+
+/* Documentation Headings Hierarchy */
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+.sl-markdown-content h4 {
+  letter-spacing: -0.02em;
+  color: var(--dbp-text-primary);
+}
+
+.sl-markdown-content h2 {
+  font-size: 1.45rem;
+  font-weight: 600;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--dbp-border);
+  margin-top: 2.5rem !important;
+}
+
+.sl-markdown-content h2:first-child {
+  border-top: 0;
+  margin-top: 0 !important;
+  padding-top: 0;
+}
+
+.sl-markdown-content h3 {
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+  color: var(--dbp-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: color var(--dbp-dur-fast) var(--dbp-ease);
+}
+
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+  color: var(--dbp-accent-hover);
+}
+
+/* Unified Media Framing for Documentation Screenshots & Videos (Fixes P1-2) */
+.sl-markdown-content :is(img, video):not(:where(.not-content *)) {
+  border-radius: var(--dbp-radius-md);
+  border: 1px solid var(--dbp-border-strong);
+  box-shadow: var(--dbp-shadow-md);
+  background-color: var(--dbp-bg-surface);
+  margin-block: 1.5rem;
+}
+
+.sl-markdown-content video:not(:where(.not-content *)) {
+  width: 100%;
+  height: auto;
+  background-color: #0b0e12;
+}
+
+/* Consistent Aside Callout Radius */
+.starlight-aside {
+  border-radius: var(--dbp-radius-md);
+}
+
+/* Refined Technical Tables with Horizontal Scroll Comfort & Tabular Nums */
+.sl-markdown-content table:not(:where(.not-content *)) {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--dbp-border);
+  border-radius: var(--dbp-radius-md);
+  background-color: var(--dbp-bg-surface);
+}
+
+.sl-markdown-content thead:not(:where(.not-content *)) {
+  background-color: var(--dbp-bg-elevated);
+}
+
+.sl-markdown-content th:not(:where(.not-content *)) {
+  font-weight: 600;
+  font-size: 0.8125rem;
+  color: var(--dbp-text-primary);
+  text-align: start;
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--dbp-border-strong);
+  white-space: nowrap;
+}
+
+.sl-markdown-content td:not(:where(.not-content *)) {
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--dbp-border);
+  vertical-align: top;
+}
+
+.sl-markdown-content tbody tr:last-child td:not(:where(.not-content *)) {
+  border-bottom: 0;
+}
+
+.sl-markdown-content tbody tr:hover td:not(:where(.not-content *)) {
+  background-color: var(--dbp-bg-hover);
+}
+
+/* Crisp Inline Code & Keyboard Shortcuts */
+.sl-markdown-content code:not(pre code):not(:where(.not-content *)) {
+  font-family: var(--dbp-font-mono);
+  font-size: 0.85em;
+  padding: 0.14em 0.42em;
+  border-radius: var(--dbp-radius-sm);
+  border: 1px solid var(--dbp-border);
+  background-color: var(--dbp-bg-elevated);
+  color: var(--dbp-text-primary);
+}
+
+/* Sidebar Navigation Polish */
+.sidebar-pane {
+  border-inline-end: 1px solid var(--dbp-border) !important;
+}
+
+.sidebar-content a[aria-current='page'] {
+  background-color: var(--dbp-accent-soft) !important;
+  color: var(--dbp-accent) !important;
+  font-weight: 600;
+  border-radius: var(--dbp-radius-sm);
+  box-shadow: inset 2px 0 0 0 var(--dbp-accent);
+}
+
+.sidebar-content a:not([aria-current='page']):hover {
+  background-color: var(--dbp-bg-hover);
+  color: var(--dbp-text-primary);
+  border-radius: var(--dbp-radius-sm);
+}
+
+.sidebar-content summary {
+  padding-block: 0.35rem;
+}
+
+.sidebar-content .top-level > li + li {
+  margin-top: 0.9rem;
+}
+
+/* Right Table of Contents Polish */
+starlight-toc a[aria-current='true'] {
+  color: var(--dbp-accent) !important;
+  font-weight: 500;
+}
+
+/* Pagination Cards at Bottom of Docs */
+.pagination-links a {
+  border-radius: var(--dbp-radius-md) !important;
+  border-color: var(--dbp-border) !important;
+  background-color: var(--dbp-bg-surface);
+  transition:
+    border-color var(--dbp-dur-fast) var(--dbp-ease),
+    background-color var(--dbp-dur-fast) var(--dbp-ease);
+}
+
+.pagination-links a:hover {
+  border-color: var(--dbp-accent-border) !important;
+  background-color: var(--dbp-bg-elevated);
+}
+
+/* Pagefind Search Dialog Polish */
+site-search dialog {
+  border-radius: var(--dbp-radius-lg) !important;
+  border-color: var(--dbp-border-strong) !important;
+  background-color: var(--dbp-bg-surface) !important;
+}
+
+/* Expressive Code Frame Alignment */
+.expressive-code .frame {
+  border-radius: var(--dbp-radius-md) !important;
+  border-color: var(--dbp-border-strong) !important;
+  box-shadow: var(--dbp-shadow-sm) !important;
+}

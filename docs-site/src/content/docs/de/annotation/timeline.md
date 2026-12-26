@@ -69,7 +69,7 @@ ebenfalls, und jedes Projekt merkt sich seinen.
 
 ## Clips aus der Matrix abspielen
 
-<!-- TODO(screenshot): Matrix window with a filter, a highlighted number and the playlist bar -->
+![Das Matrix-Fenster mit Zählungen nach Kategorie und Zusatzmerkmal sowie Schaltflächen für Filter, Gruppen und Kopieren](../../../../assets/matrix_window.png)
 
 **Matrix öffnen**, in der Werkzeugleiste oder im Menü **Code**, zählt in einem eigenen
 Fenster die Zusatzmerkmale jeder Zeile.

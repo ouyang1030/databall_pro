@@ -248,6 +248,10 @@ if [[ "$host" == "win32-x64" ]]; then
   tar -xf "$vpl_archive" --strip-components=1 -C "$vpl_source"
   # The files and the definitions are those of its CMakeLists.txt.
   pushd "$vpl_source/libvpl" >/dev/null
+  # GCC has no _MSC_VER, which counts as 0 here: the header takes it for an old
+  # Visual C++ and makes wcscpy_s a macro, and that breaks MinGW's windows.h.
+  sed -i 's/^#if _MSC_VER < 1400$/#if defined(_MSC_VER) \&\& _MSC_VER < 1400/' \
+    src/windows/mfx_dispatcher_defs.h
   g++ -O2 -DMFX_DEPRECATED_OFF -DONEVPL_EXPERIMENTAL -I. -I../api \
     -c src/*.cpp src/mfx_config_interface/*.cpp src/windows/*.cpp
   ar rcs "$vpl_prefix/lib/libvpl.a" ./*.o

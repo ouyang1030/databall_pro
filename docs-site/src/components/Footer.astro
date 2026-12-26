@@ -1,0 +1,273 @@
+---
+import { Image } from 'astro:assets'
+import EditLink from 'virtual:starlight/components/EditLink'
+import LastUpdated from 'virtual:starlight/components/LastUpdated'
+import Pagination from 'virtual:starlight/components/Pagination'
+import brandMark from '../assets/brand-mark.png'
+import {
+  EXTERNAL_URLS,
+  localizedHref,
+  resolveLocale,
+  SITE_STRINGS,
+} from '../lib/i18n'
+
+const { hasSidebar, locale } = Astro.locals.starlightRoute
+const lang = resolveLocale(locale)
+const t = SITE_STRINGS[lang]
+const homeHref = localizedHref(lang, '')
+---
+
+<footer class="dbp-footer not-content">
+  {
+    hasSidebar && (
+      <div class="dbp-doc-footer-top">
+        <div class="dbp-doc-meta">
+          <EditLink />
+          <LastUpdated />
+        </div>
+        <Pagination />
+      </div>
+    )
+  }
+
+  {
+    hasSidebar ? (
+      <div class="dbp-doc-footer-bar">
+        <div class="dbp-doc-footer-brand">
+          <a href={homeHref} class="dbp-footer-wordmark">
+            <Image
+              src={brandMark}
+              alt=""
+              width={20}
+              height={20}
+              loading="lazy"
+              decoding="async"
+              class="dbp-footer-mark"
+            />
+            <span translate="no">{t.brandName}</span>
+          </a>
+          <span class="dbp-footer-license">{t.footer.license}</span>
+        </div>
+        <div class="dbp-doc-footer-links">
+          <a href={localizedHref(lang, 'download/')}>{t.nav.download}</a>
+          <a
+            href={EXTERNAL_URLS.releases}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {t.nav.changelog} ↗
+          </a>
+          <a
+            href={EXTERNAL_URLS.repo}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub ↗
+          </a>
+        </div>
+      </div>
+    ) : (
+      <div class="dbp-site-footer">
+        <div class="dbp-footer-grid">
+          <div class="dbp-footer-intro">
+            <a href={homeHref} class="dbp-footer-wordmark is-large">
+              <Image
+                src={brandMark}
+                alt=""
+                width={24}
+                height={24}
+                loading="lazy"
+                decoding="async"
+                class="dbp-footer-mark"
+              />
+              <span translate="no">{t.brandName}</span>
+            </a>
+            <p class="dbp-footer-license">{t.footer.license}</p>
+          </div>
+
+          <div class="dbp-footer-columns">
+            {t.footer.columns.map(col => (
+              <div class="dbp-footer-col">
+                <p class="dbp-footer-col-title">{col.title}</p>
+                <ul>
+                  {col.links.map(link => {
+                    const href = link.external
+                      ? link.href
+                      : link.href.startsWith('#')
+                        ? `${homeHref}${link.href}`
+                        : localizedHref(lang, link.href)
+                    return (
+                      <li>
+                        <a
+                          href={href}
+                          target={link.external ? '_blank' : undefined}
+                          rel={link.external ? 'noopener noreferrer' : undefined}
+                        >
+                          {link.label}
+                          {link.external ? ' ↗' : ''}
+                        </a>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+</footer>
+
+<style>
+  @layer starlight.core {
+    .dbp-footer {
+      display: flex;
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+
+    .dbp-doc-footer-top {
+      display: flex;
+      flex-direction: column;
+      gap: 1.25rem;
+    }
+
+    .dbp-doc-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 0.75rem 2rem;
+      margin-top: 2rem;
+      font-size: 0.85rem;
+      color: var(--dbp-text-subtle);
+    }
+
+    .dbp-doc-footer-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1.5rem;
+      margin-top: 1.5rem;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--dbp-border);
+      font-size: 0.8125rem;
+      color: var(--dbp-text-subtle);
+    }
+
+    .dbp-doc-footer-brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .dbp-doc-footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+    }
+
+    .dbp-doc-footer-links a {
+      color: var(--dbp-text-secondary);
+      text-decoration: none;
+      transition: color var(--dbp-dur-fast) var(--dbp-ease);
+    }
+
+    .dbp-doc-footer-links a:hover {
+      color: var(--dbp-accent);
+    }
+
+    /* Full Product Site Footer (Splash pages) */
+    .dbp-site-footer {
+      border-top: 1px solid var(--dbp-border);
+      margin-top: 3rem;
+      padding-block: 3rem 3.25rem;
+    }
+
+    .dbp-footer-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 2.5rem;
+    }
+
+    .dbp-footer-intro {
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      max-width: 18rem;
+    }
+
+    .dbp-footer-wordmark {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      text-decoration: none;
+      color: var(--dbp-text-primary);
+      font-weight: 600;
+      font-size: 0.875rem;
+      letter-spacing: -0.015em;
+    }
+
+    .dbp-footer-wordmark.is-large {
+      font-size: 0.975rem;
+    }
+
+    .dbp-footer-mark {
+      border-radius: 5px;
+      display: block;
+    }
+
+    .dbp-footer-license {
+      margin: 0;
+      font-family: var(--dbp-font-mono);
+      font-size: 0.75rem;
+      color: var(--dbp-text-subtle);
+    }
+
+    .dbp-footer-columns {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2rem 1.5rem;
+    }
+
+    .dbp-footer-col-title {
+      margin: 0 0 0.75rem;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--dbp-text-primary);
+    }
+
+    .dbp-footer-col ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .dbp-footer-col a {
+      font-size: 0.875rem;
+      color: var(--dbp-text-secondary);
+      text-decoration: none;
+      transition: color var(--dbp-dur-fast) var(--dbp-ease);
+    }
+
+    .dbp-footer-col a:hover {
+      color: var(--dbp-accent);
+    }
+
+    @media (min-width: 50rem) {
+      .dbp-footer-grid {
+        grid-template-columns: 0.95fr 2fr;
+        gap: 3.5rem;
+      }
+
+      .dbp-footer-columns {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+  }
+</style>
