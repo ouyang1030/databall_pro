@@ -48,7 +48,7 @@ export default defineConfig({
         functions: 35,
         branches: 30,
         'src/features/vfx/lib/**': { lines: 90, branches: 85 },
-        'src/features/vfx/store/**': { lines: 70, branches: 65 },
+        'src/shared/stores/vfxStore.ts': { lines: 70, branches: 65 },
         'src/features/vfx/tools/**': { lines: 20 },
         'src/lib/**': { lines: 20 },
         'src/shared/stores/**': { lines: 40 },

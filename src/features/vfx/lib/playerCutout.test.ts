@@ -1,7 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { Detection } from '../types'
 import {
+  capturePlayerCutout,
+  getPlayerCutoutImage,
   createMovePlayerDraft,
   keyPitchPixels,
   liftCutoutColours,
@@ -253,5 +255,125 @@ describe('primePlayerCutouts', () => {
     controller.abort(new Error('cancelled'))
     await expect(pending).rejects.toThrow('cancelled')
     vi.unstubAllGlobals()
+  })
+})
+
+describe('captured and persisted cutouts', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  const video = Object.assign(document.createElement('video'), {})
+  Object.defineProperties(video, {
+    videoWidth: { value: 160 },
+    videoHeight: { value: 90 },
+  })
+  const box: [number, number, number, number] = [0.4, 0.2, 0.1, 0.5]
+  function canvas() {
+    const drawImage = vi.fn()
+    const getImageData = vi.fn(
+      (_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4).fill(255),
+      })
+    )
+    const putImageData = vi.fn()
+    const ctx = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({ drawImage, getImageData, putImageData } as never)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
+      'player.png'
+    )
+    return { drawImage, ctx, getImageData, putImageData }
+  }
+
+  it('caches a native-resolution capture and lifts its colours only once', async () => {
+    const { drawImage, putImageData } = canvas()
+    const crop = playerCaptureRect(box, 160, 90)!
+    const player = capturePlayerCutout(video, box)!
+    expect(player.size).toEqual([crop.width / 160, crop.height / 90])
+    expect(player.anchor[0]).toBeCloseTo((72 - crop.x) / crop.width)
+    expect(player.anchor[1]).toBeCloseTo((63 - crop.y) / crop.height)
+    expect(drawImage).toHaveBeenCalledWith(
+      video,
+      crop.x,
+      crop.y,
+      crop.width,
+      crop.height,
+      0,
+      0,
+      crop.width,
+      crop.height
+    )
+    await primePlayerCutouts([{ cutoutDataUrl: player.dataUrl }])
+    const image = getPlayerCutoutImage(player.dataUrl)
+    expect(image).toBeInstanceOf(HTMLCanvasElement)
+    expect(getPlayerCutoutImage(player.dataUrl)).toBe(image)
+    expect(putImageData).toHaveBeenCalledTimes(2)
+  })
+
+  it('rejects invalid boxes, missing video metadata and blocked canvas reads', () => {
+    const { ctx, getImageData } = canvas()
+    expect(capturePlayerCutout(document.createElement('video'), box)).toBeNull()
+    expect(capturePlayerCutout(video, [0, 0, 0, 1])).toBeNull()
+    expect(capturePlayerCutout(video, [2, 2, 0.1, 0.1])).toBeNull()
+    ctx.mockReturnValueOnce(null)
+    expect(capturePlayerCutout(video, box)).toBeNull()
+    getImageData.mockImplementationOnce(() => {
+      throw new Error('tainted')
+    })
+    expect(capturePlayerCutout(video, box)).toBeNull()
+  })
+
+  it('reuses an in-progress preview decode in concurrent export requests', async () => {
+    canvas()
+    const img = document.createElement('img')
+    let ready = false
+    Object.defineProperties(img, {
+      complete: { get: () => ready },
+      naturalWidth: { get: () => (ready ? 5 : 0) },
+      naturalHeight: { get: () => (ready ? 8 : 0) },
+    })
+    const create = vi.fn(function () {
+      return img
+    })
+    vi.stubGlobal('Image', create)
+    const cutoutDataUrl = 'saved-player.png'
+    expect(getPlayerCutoutImage(cutoutDataUrl)).toBeNull()
+    expect(getPlayerCutoutImage(cutoutDataUrl)).toBeNull()
+    const loading = primePlayerCutouts([{ cutoutDataUrl }, { cutoutDataUrl }])
+    ready = true
+    img.dispatchEvent(new Event('load'))
+    await loading
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(getPlayerCutoutImage(cutoutDataUrl)).toMatchObject({
+      width: 5,
+      height: 8,
+    })
+  })
+
+  it('fails a stalled decode and supports a later ready image', async () => {
+    vi.useFakeTimers()
+    let ready = false
+    vi.stubGlobal('Image', function () {
+      const image = document.createElement('img')
+      Object.defineProperties(image, {
+        complete: { value: ready },
+        naturalWidth: { value: ready ? 10 : 0 },
+        naturalHeight: { value: 10 },
+      })
+      return image
+    })
+    const failed = expect(
+      primePlayerCutouts([{ cutoutDataUrl: 'stalled' }])
+    ).rejects.toThrow('timed out')
+    await vi.runAllTimersAsync()
+    await failed
+    ready = true
+    const { ctx } = canvas()
+    ctx.mockReturnValueOnce(null)
+    expect(getPlayerCutoutImage('ready')).toBeInstanceOf(HTMLImageElement)
+    await primePlayerCutouts([{ cutoutDataUrl: 'another-ready' }])
   })
 })

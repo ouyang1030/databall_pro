@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   cancelThumbnailPrefetch,
@@ -83,5 +83,111 @@ describe('prefetch queue', () => {
     cancelThumbnailPrefetch()
     prefetchThumbnails('clip-s', [Number.NaN, Number.POSITIVE_INFINITY])
     expect(pendingPrefetchCount()).toBe(0)
+  })
+})
+
+describe('thumbnail decoding', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  async function decoder() {
+    vi.resetModules()
+    const api = await import('./frameThumbnail')
+    const src = vi
+      .spyOn(HTMLMediaElement.prototype, 'src', 'set')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        queueMicrotask(() => this.dispatchEvent(new Event('loadedmetadata')))
+      })
+    const seek = vi
+      .spyOn(HTMLMediaElement.prototype, 'currentTime', 'set')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        queueMicrotask(() => this.dispatchEvent(new Event('seeked')))
+      })
+    const width = vi
+      .spyOn(HTMLVideoElement.prototype, 'videoWidth', 'get')
+      .mockReturnValue(1600)
+    vi.spyOn(HTMLVideoElement.prototype, 'videoHeight', 'get').mockReturnValue(
+      900
+    )
+    const drawImage = vi.fn()
+    const ctx = vi
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockReturnValue({ drawImage } as never)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(
+      () => 'jpeg-' + drawImage.mock.calls.length
+    )
+    return { ...api, src, seek, width, drawImage, ctx }
+  }
+
+  it('shares in-flight seeks and only serves the nearest frame within tolerance', async () => {
+    const {
+      captureThumbnail: capture,
+      nearestCachedThumbnail: nearest,
+      seek,
+      src,
+      drawImage,
+    } = await decoder()
+    expect(
+      await Promise.all([capture('a', 100, 160), capture('a', 100, 160)])
+    ).toEqual(['jpeg-1', 'jpeg-1'])
+    expect(await capture('a', 100, 160)).toBe('jpeg-1')
+    expect(seek).toHaveBeenCalledTimes(1)
+    expect(seek).toHaveBeenCalledWith(0.102)
+    expect(drawImage).toHaveBeenCalledWith(
+      expect.any(HTMLVideoElement),
+      0,
+      0,
+      160,
+      90
+    )
+    await capture('a', 200, 160)
+    expect(src).toHaveBeenCalledTimes(1)
+    expect(nearest('a', 190, 160, 10)).toBe('jpeg-2')
+    expect(nearest('a', 110, 160)).toBe('jpeg-1')
+    expect(nearest('a', NaN, 160)).toBeNull()
+    expect(nearest('a', 190, 160, 9)).toBeNull()
+    expect(nearest('a', 190, 320)).toBeNull()
+  })
+
+  it('retries a failed source and skips undrawable frames without blocking later seeks', async () => {
+    const { captureThumbnail: capture, src, width, ctx } = await decoder()
+    src.mockImplementationOnce(function (this: HTMLMediaElement) {
+      queueMicrotask(() => this.dispatchEvent(new Event('error')))
+    })
+    expect(await capture('a', 10)).toBeNull()
+    width.mockReturnValueOnce(0)
+    expect(await capture('a', 10)).toBeNull()
+    ctx.mockReturnValueOnce(null)
+    expect(await capture('a', 10)).toBeNull()
+    expect(await capture('a', 10)).toBe('jpeg-1')
+    expect(src).toHaveBeenCalledTimes(2)
+  })
+
+  it('removes evicted frames from the nearest-frame lookup, including an entire old clip', async () => {
+    const { captureThumbnail: capture, nearestCachedThumbnail: nearest } =
+      await decoder()
+    await capture('old', 0, 160)
+    for (let i = 0; i < 121; i++) await capture('new', i, 160)
+    expect(nearest('old', 0, 160)).toBeNull()
+    expect(nearest('new', 0, 160, 0)).toBeNull()
+    expect(nearest('new', 0, 160)).toBe('jpeg-3')
+  })
+
+  it('resumes prefetch after a timed out seek and skips cached samples', async () => {
+    const {
+      seek,
+      prefetchThumbnails: prefetch,
+      cachedThumbnail: cached,
+    } = await decoder()
+    vi.useFakeTimers()
+    seek.mockImplementationOnce(() => {})
+    prefetch('a', [10, 20, 30], 160)
+    await vi.runAllTimersAsync()
+    expect(cached('a', 10, 160)).toBeNull()
+    expect(cached('a', 30, 160)).toBe('jpeg-2')
+    prefetch('a', [20, 30], 160)
+    expect(seek).toHaveBeenCalledTimes(3)
   })
 })

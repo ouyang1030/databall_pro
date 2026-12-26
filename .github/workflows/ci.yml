@@ -55,8 +55,8 @@ jobs:
       - name: AST-grep rule tests
         run: npm run ast:test
 
-      - name: Vitest unit tests
-        run: npm run test:run
+      - name: Vitest unit tests and coverage thresholds
+        run: npm run test:coverage -- --coverage.reporter=text-summary
 
   # ──────────────────────────────────────────────
   # Stage 2: Rust backend checks
