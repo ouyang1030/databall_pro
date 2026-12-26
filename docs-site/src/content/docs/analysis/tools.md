@@ -107,15 +107,19 @@ annotation with a team counts for that team's players only.
 
 ### Accelerations, decelerations and changes of direction
 
-These counts are **experimental** and have not been checked against an independent
-measurement. Confirm them on video, and do not compare providers or devices with
-them.
+They are calculated from the player's positions, brought to 10 per second. For ACC
+and DEC the positions are smoothed (Gaussian, σ = 60 ms) and the speed is averaged
+over 0.3 seconds. COD compares the second before a turn with the second after it,
+without smoothing.
 
 | Count   | Definition                                                                                                                                                                         |
 | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **ACC** | The speed rises by more than 3 m/s² for at least 0.5 s                                                                                                                             |
 | **DEC** | The speed falls by more than 3 m/s² for at least 0.5 s                                                                                                                             |
 | **COD** | The direction turns by more than 45° within about 2 seconds, entering at 3 m/s or more and leaving at 2 m/s or more. It can include curved runs and miss a stop followed by a turn |
+
+These counts have not been checked against an independent measurement. Confirm them
+on video, and do not compare providers or devices with them.
 
 A dash means that the data does not allow the count, and the reason stands beside it:
 for example, it needs at least 10 positions per second. A CSV carries no unit, so
@@ -146,12 +150,17 @@ With a player open in Physical Metrics or Player Heatmap, choose at the top righ
 - **Single** returns to one player.
 
 Click a name or a period above the result to change it. A period is a time, such as
-the first half or 15′ – 30′, an annotation such as Build-up, or both. The timeline's
-filter stays as it is.
+the first half or 15′ – 30′, an annotation such as Build-up, or both. The arrow
+beside an annotation opens what is below it. The timeline's filter stays as it is.
 
 The last column is the second side minus the first. For example, Lin Yuan covers
 4,600 m in 40 minutes and Wu Chen 3,600 m in 30: Wu Chen runs 1,000 m less in total,
 but 5 m more per valid minute.
+
+In Physical Metrics the better value of each row is **bold**: the higher one, for
+distances, accelerations, decelerations and changes of direction. A count is bold only
+if that side also has more per minute, so a longer time on the pitch alone does not
+decide it.
 
 A dash stands where one side cannot be measured, with the reason. Two heatmaps show
 no difference if the data does not give the attacking direction. Click a time or a

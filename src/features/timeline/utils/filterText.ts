@@ -35,6 +35,22 @@ export function codePathText(path: CodePath, t: TFunction): string {
     .join(' › ')
 }
 
+/** For a searched list: every word typed must occur in the keywords; equal
+ *  scores keep the list's order. */
+export function matchWords(
+  _value: string,
+  search: string,
+  keywords: string[] = []
+): number {
+  const text = keywords.join(' ').toLowerCase()
+  return search
+    .toLowerCase()
+    .split(/\s+/)
+    .every(word => text.includes(word))
+    ? 1
+    : 0
+}
+
 const codeText = ({ source, path }: CodeChoice, t: TFunction) =>
   source === null
     ? codePathText(path, t)

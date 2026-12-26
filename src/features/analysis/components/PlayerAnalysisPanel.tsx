@@ -1,11 +1,5 @@
 import { Fragment, useState, type ReactNode } from 'react'
-import { Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from '@/components/ui/tooltip'
 import { sourceName } from '@/features/timeline/utils/filterText'
 import type { PlayerScope } from '@/lib/bindings'
 import { Segments } from '@/shared/components/Segments'
@@ -19,7 +13,7 @@ import type {
   ComparedSide,
   PlayerComparison,
 } from '../hooks/usePlayerComparison'
-import { difference, type Player } from '../utils/playerComparison'
+import { better, difference, type Player } from '../utils/playerComparison'
 import {
   clockLabel,
   MINUS,
@@ -154,7 +148,6 @@ export function PlayerAnalysisPanel({ player, comparison, onJump }: Props) {
     </StatsReview>
   )
 
-  const data = first.data ?? second?.data
   const confirmation = (first.data?.needsConfirmation ||
     second?.data?.needsConfirmation) && (
     <button
@@ -177,41 +170,26 @@ export function PlayerAnalysisPanel({ player, comparison, onJump }: Props) {
       ]}
     />
   )
-  const experimental = data && (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 rounded px-1 text-muted-foreground"
-        >
-          {t('analysis.player.experimental')}
-          <Info className="size-3" aria-hidden="true" />
-        </button>
-      </TooltipTrigger>
-      <TooltipContent className="max-w-sm text-start whitespace-pre-line">
-        {[
-          t('analysis.player.method'),
-          `${data.hz.toFixed(1)} Hz`,
-          data.rejectedPeriods.length > 0 &&
-            t('analysis.player.rejected', {
-              periods: data.rejectedPeriods.join(', '),
-            }),
-        ]
-          .filter(Boolean)
-          .join('\n')}
-      </TooltipContent>
-    </Tooltip>
-  )
   const overlap = (
     <p className="text-muted-foreground">{t('analysis.player.overlap')}</p>
   )
-  const skipped = (n: number) => t('analysis.explorer.skipped', { n })
+  /** What a side's numbers leave out. */
+  const omissions = ({ whole, data, skipped }: AnalyzedSide) => [
+    skipped > 0 && t('analysis.explorer.skipped', { n: skipped }),
+    // Where nothing was searched, the counts say so themselves.
+    whole &&
+      data &&
+      whole.rejectedSeconds > 0 &&
+      whole.accelerationSeconds + whole.turnSeconds > 0 &&
+      t('analysis.player.rejected', {
+        periods: data.rejectedPeriods.join(', '),
+      }),
+  ]
   const table = (side: Chosen['side'], rows: Row[], from: number) => (
     <PhysicalRows
       rows={rows}
       isRate={rate === 'rate'}
       fast={fast}
-      experimental={experimental}
       chosen={
         detail?.side === side
           ? { i: detail.i - from, kind: detail.kind }
@@ -248,9 +226,8 @@ export function PlayerAnalysisPanel({ player, comparison, onJump }: Props) {
           isSameData={isSameData}
           isRate={rate === 'rate'}
           fast={fast}
-          experimental={experimental}
           notes={both.map(({ of }) =>
-            [emptyReason(of, t) ?? of.error, of.skipped && skipped(of.skipped)]
+            [emptyReason(of, t) ?? of.error, ...omissions(of)]
               .filter(Boolean)
               .join('\n')
           )}
@@ -307,8 +284,13 @@ export function PlayerAnalysisPanel({ player, comparison, onJump }: Props) {
         0
       )}
       {first.overlap && overlap}
-      {!!first.skipped && (
-        <p className="text-muted-foreground">{skipped(first.skipped)}</p>
+      {omissions(first).map(
+        text =>
+          text && (
+            <p key={text} className="text-muted-foreground">
+              {text}
+            </p>
+          )
       )}
       {review}
     </div>
@@ -353,14 +335,12 @@ function PhysicalRows({
   rows,
   isRate,
   fast,
-  experimental,
   chosen,
   onChoose,
 }: {
   rows: Row[]
   isRate: boolean
   fast: string
-  experimental: ReactNode
   chosen: Pick<Chosen, 'i' | 'kind'> | undefined
   onChoose: (i: number, kind?: Kind) => void
 }) {
@@ -369,12 +349,6 @@ function PhysicalRows({
     <div className="overflow-x-auto">
       <table className="w-full text-end tabular-nums [&_td]:px-3 [&_td]:py-1.5 [&_th]:px-3 [&_th]:py-1 [&_th]:font-medium">
         <thead className="align-bottom">
-          <tr>
-            <td colSpan={4} />
-            <th colSpan={3} scope="colgroup" className="text-center">
-              {experimental}
-            </th>
-          </tr>
           <tr>
             <td />
             <th scope="col">{t('analysis.player.validTime')}</th>
@@ -448,14 +422,14 @@ function PhysicalRows({
   )
 }
 
-/** A line for each measure: both sides and the second minus the first. */
+/** A line for each measure: both sides, the better one in bold, and the second
+ *  minus the first. */
 function ComparedRows({
   sides,
   answers,
   isSameData,
   isRate,
   fast,
-  experimental,
   notes,
   chosen,
   onChoose,
@@ -465,7 +439,6 @@ function ComparedRows({
   isSameData: boolean
   isRate: boolean
   fast: string
-  experimental: ReactNode
   /** Why a side holds nothing, or less. */
   notes: string[]
   chosen: Chosen | undefined
@@ -482,6 +455,14 @@ function ComparedRows({
     opens?: 'clips' | Kind
   ) => {
     const kind = opens === 'clips' ? undefined : opens
+    const [mine, theirs] = answers.map(({ whole }) => {
+      const own = whole && value(whole)
+      if (!whole || typeof own !== 'number') return null
+      // The sides may cover unlike times, so a count needs the rate too.
+      return kind ? [own, own / searched(whole, kind)] : [Number(text(own))]
+    })
+    // The valid time is no merit.
+    const best = isSameData && opens !== 'clips' ? better(mine, theirs) : null
     const cell = (i: 0 | 1) => {
       const { whole: of, data, error } = answers[i]
       if (!of)
@@ -503,7 +484,8 @@ function ComparedRows({
             )}
           </>
         )
-      if (!opens) return text(own)
+      const shown = best === i ? <strong>{text(own)}</strong> : text(own)
+      if (!opens) return shown
       return (
         <Opens
           isOpen={
@@ -514,7 +496,7 @@ function ComparedRows({
           isEmpty={(kind ? own : of.clips.length) === 0}
           onOpen={() => onChoose(i, kind)}
         >
-          {text(own)}
+          {shown}
         </Opens>
       )
     }
@@ -579,17 +561,6 @@ function ComparedRows({
             <span title={t('analysis.metrics.zones.fast')}>{fast}</span>,
             of => of.fastMetres
           )}
-        </tbody>
-        <tbody>
-          <tr className="border-t border-border">
-            <th
-              colSpan={4}
-              scope="rowgroup"
-              className="text-start [&>button]:-ms-1"
-            >
-              {experimental}
-            </th>
-          </tr>
           {KINDS.map(kind => (
             <Fragment key={kind}>
               {line(

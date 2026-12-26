@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import {
   Command,
+  CommandEmpty,
   CommandGroup,
   CommandInput,
   CommandItem,
@@ -14,13 +15,14 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { codePathText, sourceName } from '@/features/timeline/utils/filterText'
+import {
+  CodeGroups,
+  StateIcon,
+} from '@/features/timeline/components/CodeGroups'
+import { codeKey, useOpenCodes } from '@/features/timeline/hooks/useOpenCodes'
+import { matchWords } from '@/features/timeline/utils/filterText'
 import { scopes } from '@/features/timeline/utils/matchTime'
-import type {
-  CodeChoice,
-  CodeNode,
-} from '@/features/timeline/utils/timelineFilter'
-import { cn } from '@/lib/utils'
+import { codeState } from '@/features/timeline/utils/timelineFilter'
 import { Segments } from '@/shared/components/Segments'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import type {
@@ -175,21 +177,81 @@ function PlayerPicker({
   )
 }
 
-/** The codes one below the other, with how deep each one lies. */
-const listed = (
-  nodes: CodeNode[],
-  depth = 0
-): (CodeNode & { depth: number })[] =>
-  nodes.flatMap(node => [
-    { ...node, depth },
-    ...listed(node.children, depth + 1),
-  ])
-const codeKey = ({ source, path }: CodeChoice) => JSON.stringify([source, path])
+/** What a period can be limited to, closed at first as in the filter. */
+function PeriodCodes({
+  comparison: { scope, codes, hasFilter },
+  only,
+  onChoose,
+}: {
+  comparison: PlayerComparison
+  only: Period['only']
+  onChoose: (only: Period['only']) => void
+}) {
+  const { t } = useTranslation()
+  const [query, setQuery] = useState('')
+  const openCodes = useOpenCodes(!!query.trim())
+  const chosen = only && only !== 'filter' ? [only] : []
+  /** The line to begin at: what is chosen, or the closed code above it. */
+  const root = codes.find(node => codeState(node, chosen) !== 'off')
+  const item = (
+    key: 'all' | 'filter',
+    text: string,
+    choice: Period['only']
+  ) => (
+    <CommandItem
+      value={key}
+      className="text-xs"
+      onSelect={() => onChoose(choice)}
+    >
+      <StateIcon state={only === choice ? 'on' : 'off'} />
+      <span className="truncate" title={text}>
+        {text}
+      </span>
+    </CommandItem>
+  )
+  return (
+    <Command
+      label={t('timeline.filter.codes')}
+      filter={matchWords}
+      defaultValue={root ? codeKey(root) : only === 'filter' ? 'filter' : 'all'}
+      className="h-auto border-t border-border"
+      onKeyDown={openCodes.handleKeyDown}
+    >
+      <CommandInput
+        value={query}
+        onValueChange={setQuery}
+        placeholder={t('timeline.filter.codes')}
+        className="h-8 text-xs"
+      />
+      <CommandList className="max-h-60">
+        <CommandEmpty className="px-3 py-4 text-center text-muted-foreground">
+          {t('timeline.filter.noResults')}
+        </CommandEmpty>
+        <CommandGroup>
+          {item('all', t('analysis.compare.unlimited'), null)}
+          {hasFilter &&
+            item(
+              'filter',
+              periodText({ time: 'all', only: 'filter' }, scope.live, t),
+              'filter'
+            )}
+        </CommandGroup>
+        <CodeGroups
+          codes={codes}
+          chosen={chosen}
+          hasSources={scope.shared.options.kinds.length > 0}
+          open={openCodes}
+          onChoose={({ source, path }) => onChoose({ source, path })}
+        />
+      </CommandList>
+    </Command>
+  )
+}
 
 /** A time of the match, or annotations: those of the whole match, until a time
  *  is chosen for them too. */
 function PeriodPicker({
-  comparison: { scope, codes, hasFilter, setPeriod },
+  comparison,
   at,
   period,
 }: {
@@ -198,66 +260,25 @@ function PeriodPicker({
   period: Period
 }) {
   const { t } = useTranslation()
-  const { live, shared } = scope
+  const { scope, codes, hasFilter, setPeriod } = comparison
+  const hasTimes = scope.shared.options.times
   const [open, setOpen] = useState(false)
-  const [query, setQuery] = useState('')
-  const label = t(at ? 'analysis.compare.with' : 'analysis.compare.period')
-  const handleOpenChange = (next: boolean) => {
-    setOpen(next)
-    if (!next) setQuery('')
-  }
   const choose = (next: Partial<Period>) => {
     setPeriod(at, { ...period, ...next })
-    handleOpenChange(false)
+    setOpen(false)
   }
-  const words = query.trim().toLowerCase().split(/\s+/)
-  const isFound = (text: string) =>
-    words.every(word => text.toLowerCase().includes(word))
-  const found = listed(codes).filter(({ path }) =>
-    isFound(codePathText(path, t))
-  )
-  const only =
-    period.only && period.only !== 'filter'
-      ? codeKey(period.only)
-      : (period.only ?? 'all')
-  const item = (
-    key: string,
-    text: string,
-    choice: Period['only'],
-    shown = text,
-    depth = 0
-  ) => (
-    <CommandItem
-      key={key}
-      value={key}
-      className="text-xs"
-      style={{ paddingInlineStart: `${8 + depth * 14}px` }}
-      onSelect={() =>
-        choose(choice ? { only: choice, time: 'all' } : { only: null })
-      }
-    >
-      <Check
-        className={cn('size-3', key !== only && 'opacity-0')}
-        aria-hidden="true"
-      />
-      <span className="truncate" title={text}>
-        {shown}
-      </span>
-    </CommandItem>
-  )
-  const filterText = periodText({ time: 'all', only: 'filter' }, live, t)
-  const text = periodText(period, live, t)
+  const text = periodText(period, scope.live, t)
   // Annotations that are gone since they were chosen can still be left.
   const hasList = codes.length > 0 || hasFilter || !!period.only
-  if (!shared.options.times && !hasList) return <span>{text}</span>
+  if (!hasTimes && !hasList) return <span>{text}</span>
   return (
     <Picker
-      label={label}
+      label={t(at ? 'analysis.compare.with' : 'analysis.compare.period')}
       text={text}
       open={open}
-      onOpenChange={handleOpenChange}
+      onOpenChange={setOpen}
     >
-      {shared.options.times && (
+      {hasTimes && (
         <div
           role="group"
           aria-label={t('analysis.compare.period')}
@@ -277,55 +298,11 @@ function PeriodPicker({
         </div>
       )}
       {hasList && (
-        <Command
-          label={t('timeline.filter.codes')}
-          shouldFilter={false}
-          defaultValue={only}
-          className="h-auto border-t border-border"
-        >
-          <CommandInput
-            value={query}
-            onValueChange={setQuery}
-            placeholder={t('timeline.filter.codes')}
-            className="h-8 text-xs"
-          />
-          <CommandList className="max-h-60">
-            {!query.trim() && (
-              <CommandGroup>
-                {item('all', t('analysis.compare.unlimited'), null)}
-                {hasFilter && item('filter', filterText, 'filter')}
-              </CommandGroup>
-            )}
-            {[...new Set(found.map(({ source }) => source))].map(source => (
-              <CommandGroup
-                key={source ?? 'own'}
-                heading={
-                  shared.options.kinds.length > 0
-                    ? sourceName(source, t)
-                    : undefined
-                }
-              >
-                {found
-                  .filter(of => of.source === source)
-                  .map(({ path, depth }) =>
-                    item(
-                      codeKey({ source, path }),
-                      codePathText(path, t),
-                      { source, path },
-                      // Search results stand without what they are under.
-                      codePathText(query.trim() ? path : path.slice(-1), t),
-                      query.trim() ? 0 : depth
-                    )
-                  )}
-              </CommandGroup>
-            ))}
-            {found.length === 0 && query.trim() && (
-              <p className="px-3 py-4 text-center text-muted-foreground">
-                {t('timeline.filter.noResults')}
-              </p>
-            )}
-          </CommandList>
-        </Command>
+        <PeriodCodes
+          comparison={comparison}
+          only={period.only}
+          onChoose={only => choose(only ? { only, time: 'all' } : { only })}
+        />
       )}
     </Picker>
   )

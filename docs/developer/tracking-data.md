@@ -1025,7 +1025,7 @@ side. Two players share an area only when both sides are known, since each has t
 attack to the right. The region share uses raw time. Display smoothing corrects
 truncated kernels before convolution.
 
-Experimental ACC/DEC v1.1 and COD v1.1 use a period-aligned 10 Hz grid. Each period requires
+ACC/DEC v1.1 and COD v1.1 use a period-aligned 10 Hz grid. Each period requires
 at least 10 Hz nominal cadence and a median interval within 10% of nominal.
 Additional breaks occur above 1.5 nominal intervals. For ACC/DEC only,
 smooth raw XY positions before resampling. Use normalized Gaussian weights

@@ -111,14 +111,18 @@ Annotation mit Team zählt nur für die Spieler dieses Teams.
 
 ### Beschleunigungen, Abbremsungen und Richtungswechsel
 
-Diese Zahlen sind **experimentell** und noch nicht mit einer unabhängigen Messung verglichen.
-Prüfe sie im Video und vergleiche damit keine Anbieter oder Geräte.
+Sie werden aus den Positionen des Spielers berechnet, umgerechnet auf 10 pro Sekunde. Für ACC
+und DEC werden die Positionen geglättet (Gauß, σ = 60 ms) und die Geschwindigkeit über 0,3
+Sekunden gemittelt. COD vergleicht ohne Glättung die Sekunde vor einer Wende mit der danach.
 
 | Zahl    | Definition                                                                                                                                                                                  |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **ACC** | Die Geschwindigkeit steigt mindestens 0,5 s lang um mehr als 3 m/s²                                                                                                                         |
 | **DEC** | Die Geschwindigkeit fällt mindestens 0,5 s lang um mehr als 3 m/s²                                                                                                                          |
 | **COD** | Die Laufrichtung dreht sich in etwa 2 Sekunden um mehr als 45°, mit mindestens 3 m/s davor und 2 m/s danach. Kurvenläufe können mitzählen, ein Stopp mit anschließender Drehung kann fehlen |
+
+Diese Zahlen sind noch nicht mit einer unabhängigen Messung verglichen. Prüfe sie im Video und
+vergleiche damit keine Anbieter oder Geräte.
 
 Ein Strich bedeutet, dass die Daten die Zählung nicht erlauben; der Grund steht daneben, zum
 Beispiel weniger als 10 Positionen pro Sekunde. Eine CSV nennt keine Einheit. Bestätige
@@ -150,11 +154,16 @@ Wähle bei einem geöffneten Spieler unter Physische Metriken oder Spieler-Heatm
 
 Ein Klick auf einen Namen oder Zeitraum über dem Ergebnis ändert ihn. Ein Zeitraum ist eine
 Spielzeit wie die erste Halbzeit oder 15′ – 30′, eine Annotation wie Build-up oder beides. Der
-Filter der Zeitleiste bleibt, wie er ist.
+Pfeil neben einer Annotation öffnet, was darunter liegt. Der Filter der Zeitleiste bleibt, wie
+er ist.
 
 Die letzte Spalte ist die zweite Seite minus die erste. Beispiel: Lin Yuan läuft 4.600 m in 40
 Minuten, Wu Chen 3.600 m in 30. Wu Chen läuft insgesamt 1.000 m weniger, aber 5 m mehr pro
 gültiger Minute.
+
+In den Physischen Metriken ist der bessere Wert jeder Zeile **fett**: der höhere, bei Distanzen,
+Beschleunigungen, Abbremsungen und Richtungswechseln. Eine Anzahl ist nur fett, wenn diese
+Seite auch pro Minute mehr hat; mehr Spielzeit allein genügt also nicht.
 
 Lässt sich eine Seite nicht messen, steht dort ein Strich mit dem Grund. Zwei Heatmaps zeigen
 keine Differenz, wenn die Daten die Angriffsrichtung nicht nennen. Ein Klick auf eine Zeit oder

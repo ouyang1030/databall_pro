@@ -132,6 +132,19 @@ export function difference(
     : null
 }
 
+/** The side that is ahead in every measure, the higher the better: 0 for the
+ *  first, 1 for the second. */
+export function better(
+  first: number[] | null | undefined,
+  second: number[] | null | undefined
+): 0 | 1 | null {
+  if (!first || !second) return null
+  const apart = first.map((value, i) => value - (second[i] ?? NaN))
+  if (apart.every(by => by > 0)) return 0
+  if (apart.every(by => by < 0)) return 1
+  return null
+}
+
 /** Two sides with another value in one place. They stay two: the value of the
  *  other side makes them change places. */
 export function replaced<T>(

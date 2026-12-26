@@ -1,11 +1,5 @@
 import { useState } from 'react'
-import {
-  Check,
-  ChevronRight,
-  CornerDownRight,
-  ListFilter,
-  Minus,
-} from 'lucide-react'
+import { CornerDownRight, ListFilter } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import {
@@ -33,18 +27,18 @@ import {
 } from '@/features/annotation/utils/annotationTeam'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { sameChoice, toggledChoice } from '../utils/qualifierFilter'
-import { codePathText, sourceName } from '../utils/filterText'
+import { matchWords, sourceName } from '../utils/filterText'
+import { useOpenCodes } from '../hooks/useOpenCodes'
 import type { FilterOptions } from '../hooks/useTimelineFilter'
 import {
   chosenSources,
-  codeState,
   filterCount,
   NO_FILTER,
   toggledCode,
-  type CodeNode,
   type TimelineFilter,
   type TimelineSource,
 } from '../utils/timelineFilter'
+import { CodeGroups, StateIcon } from './CodeGroups'
 import { TimeSelect } from './MatchTimeSelect'
 
 interface TimelineFilterMenuProps {
@@ -54,27 +48,6 @@ interface TimelineFilterMenuProps {
   inDialog?: boolean
   defaultOpen?: boolean
   onChange: (filter: TimelineFilter) => void
-}
-
-/** Every word typed must occur; equal scores keep the list's order. */
-const matchWords = (_value: string, search: string, keywords?: string[]) => {
-  const text = (keywords ?? []).join(' ').toLowerCase()
-  return search
-    .toLowerCase()
-    .split(/\s+/)
-    .every(word => text.includes(word))
-    ? 1
-    : 0
-}
-
-function StateIcon({ state }: { state: 'on' | 'off' | 'partial' }) {
-  const Icon = state === 'partial' ? Minus : Check
-  return (
-    <Icon
-      className={cn('h-3 w-3', state === 'off' && 'opacity-0')}
-      aria-hidden="true"
-    />
-  )
 }
 
 /**
@@ -95,8 +68,6 @@ export function TimelineFilterMenu({
   const totalFrames = usePlaybackStore(state => state.totalFrames)
   const [open, setOpen] = useState(defaultOpen)
   const [query, setQuery] = useState('')
-  // Codes start closed, so that a long scheme leaves the qualifiers in sight.
-  const [expanded, setExpanded] = useState<string[]>([])
 
   const label = t(inDialog ? 'timeline.filter.change' : 'timeline.filter.label')
   const count = filterCount(filter)
@@ -105,11 +76,11 @@ export function TimelineFilterMenu({
   const lastFrame = totalFrames - 1
   const typed = query.trim()
   const frame = canSeek && /^\d+$/.test(typed) ? Number(typed) : null
-  const codeSources = [...new Set(codes.map(node => node.source))]
   const allSources: TimelineSource[] = [null, ...options.kinds]
   const hasChoices =
     total > 0 || options.kinds.length > 0 || options.times || !!options.teams
   const none = t('timeline.filter.none')
+  const openCodes = useOpenCodes(!!typed)
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
@@ -126,74 +97,6 @@ export function TimelineFilterMenu({
     usePlaybackStore.getState().seekToFrame(frame)
     handleOpenChange(false)
   }
-
-  const expand = (key: string, next = !expanded.includes(key)) =>
-    setExpanded([...expanded.filter(k => k !== key), ...(next ? [key] : [])])
-  /** The arrow along the text opens the highlighted code, the other closes it. */
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (typed || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return
-    const key = e.currentTarget.querySelector<HTMLElement>(
-      '[data-selected="true"][data-parent]'
-    )?.dataset.parent
-    if (!key) return
-    e.preventDefault()
-    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl'
-    expand(key, (e.key === 'ArrowRight') !== rtl)
-  }
-
-  const codeItems = (nodes: CodeNode[], depth: number): React.ReactNode[] =>
-    nodes.flatMap(node => {
-      const state = codeState(node, filter.codes)
-      const path = codePathText(node.path, t)
-      const key = JSON.stringify([node.source, node.path])
-      const parent = !typed && node.children.length > 0
-      const isOpen = expanded.includes(key)
-      return [
-        <CommandItem
-          key={key}
-          data-parent={parent ? key : undefined}
-          value={JSON.stringify(['code', node.source, node.path])}
-          keywords={[path]}
-          data-chosen={state === 'off' ? undefined : state}
-          onSelect={() =>
-            onChange({
-              ...filter,
-              codes: toggledCode(filter.codes, node, codes),
-            })
-          }
-          className="text-xs"
-          // Search results stand without their parents: they name them.
-          style={
-            typed ? undefined : { paddingInlineStart: `${8 + depth * 14}px` }
-          }
-        >
-          <StateIcon state={state} />
-          <span className="truncate" title={path}>
-            {typed ? path : codePathText(node.path.slice(-1), t)}
-          </span>
-          {parent && (
-            <span
-              aria-hidden="true"
-              data-expand
-              className="-my-1.5 -me-2 ms-auto flex h-7 w-8 shrink-0 cursor-pointer items-center justify-center"
-              onClick={e => {
-                e.stopPropagation()
-                expand(key)
-              }}
-            >
-              <ChevronRight
-                className={cn(
-                  'h-3 w-3 transition-transform',
-                  isOpen ? 'rotate-90' : 'rtl:rotate-180'
-                )}
-              />
-            </span>
-          )}
-        </CommandItem>,
-        // A search looks below closed codes too.
-        ...(typed || isOpen ? codeItems(node.children, depth + 1) : []),
-      ]
-    })
 
   return (
     // Modal in a dialog, whose scroll lock would hold the list otherwise.
@@ -243,7 +146,11 @@ export function TimelineFilterMenu({
         // Leave focus on the page: Space then plays the video.
         onCloseAutoFocus={e => e.preventDefault()}
       >
-        <Command label={label} filter={matchWords} onKeyDown={handleKeyDown}>
+        <Command
+          label={label}
+          filter={matchWords}
+          onKeyDown={openCodes.handleKeyDown}
+        >
           <CommandInput
             value={query}
             onValueChange={setQuery}
@@ -344,21 +251,19 @@ export function TimelineFilterMenu({
                   : t('timeline.filter.empty')}
               </CommandEmpty>
             )}
-            {codeSources.map(source => (
-              <CommandGroup
-                key={source ?? 'own'}
-                heading={
-                  options.kinds.length === 0
-                    ? t('timeline.filter.codes')
-                    : sourceName(source, t)
-                }
-              >
-                {codeItems(
-                  codes.filter(node => node.source === source),
-                  0
-                )}
-              </CommandGroup>
-            ))}
+            <CodeGroups
+              codes={codes}
+              chosen={filter.codes}
+              hasSources={options.kinds.length > 0}
+              heading={t('timeline.filter.codes')}
+              open={openCodes}
+              onChoose={node =>
+                onChange({
+                  ...filter,
+                  codes: toggledCode(filter.codes, node, codes),
+                })
+              }
+            />
             {qualifiers.map(({ group, texts }) => {
               const groupName = group ?? t('qualifiers.ungrouped')
               return (

@@ -296,6 +296,25 @@ describe('two players', () => {
     )
   })
 
+  it('have the better value of each measure in bold', async () => {
+    const bold = () =>
+      [...screen.getAllByRole('table')[0]!.querySelectorAll('strong')].map(
+        of => of.textContent
+      )
+    const { user } = await openDialog()
+    await comparePlayer(user, /Wu Chen/)
+    await waitFor(() => expect(line('Valid time')?.[1]).toBe('30:00'))
+    // Not the time, nor what is level. More accelerations, but in more time,
+    // are not better either.
+    expect(bold()).toEqual(['120.0', '18.0', '6'])
+    await user.click(radio('Total'))
+    expect(bold()).toEqual(['4600.0', '600.0', '6'])
+    // Where one cannot be measured, neither is better.
+    await chooseOption(user, SECOND, /Chen Fang/)
+    await waitFor(() => expect(line('Distance m')?.[1]).toBe('900.0'))
+    expect(bold()).toEqual(['4600.0', '600.0'])
+  })
+
   it('are found by number or name, with the keyboard alone', async () => {
     const { user } = await openDialog()
     act(() => radio('Compare players').focus())
@@ -660,6 +679,50 @@ describe('one player', () => {
     await chooseOption(user, SECOND, 'No restriction')
     await waitFor(() => expect(askedOf(lin)?.[1]).toEqual([[3000, 6000]]))
     expect(filter()).toBeUndefined()
+  })
+
+  it('has annotations closed until asked to open them, as in the filter', async () => {
+    const build = annotate('home', 'Build', [100, 200])
+    useAnnotationStore.setState({
+      annotations: [
+        { ...build, label: 'Zone 3' },
+        {
+          ...build,
+          id: 'b',
+          label: 'Zone 14',
+          startFrame: 5000,
+          endFrame: 5100,
+        },
+        annotate('home', 'Counter', [300, 310]),
+      ],
+    })
+    const { user } = await openDialog()
+    await user.click(radio('Compare periods'))
+    const closed = ['No restriction', 'Build', 'Counter']
+    const opened = ['No restriction', 'Build', 'Zone 3', 'Zone 14', 'Counter']
+    await user.click(button(FIRST))
+    expect(options()).toEqual(closed)
+    await user.click(document.querySelector('[data-expand]')!)
+    expect(options()).toEqual(opened)
+    await user.click(await option('Zone 14'))
+    expect(button('Period: Build › Zone 14')).toBeVisible()
+    await waitFor(() => expect(askedOf(lin)?.[0]).toEqual([[500, 510]]))
+
+    // Closed again, with a mark on the code above the one chosen, from where
+    // the arrows open and close it.
+    await user.click(button(FIRST))
+    expect(options()).toEqual(closed)
+    expect(await option('Build')).toHaveAttribute('data-chosen', 'partial')
+    await user.click(screen.getByRole('combobox'))
+    await user.keyboard('{ArrowRight}')
+    expect(options()).toEqual(opened)
+    await user.keyboard('{ArrowLeft}')
+    expect(options()).toEqual(closed)
+    // A search looks below closed ones too.
+    await user.keyboard('zone')
+    expect(options()).toEqual(['Build › Zone 3', 'Build › Zone 14'])
+    await user.keyboard('x')
+    expect(screen.getByText('Nothing found')).toBeVisible()
   })
 
   it('keeps what the filter counts, where one annotation cannot say it', async () => {

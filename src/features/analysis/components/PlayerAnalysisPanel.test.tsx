@@ -98,13 +98,13 @@ async function showPhases() {
   })
   render(panel())
   fireEvent.click(screen.getByRole('checkbox'))
-  await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(5))
+  await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(4))
 }
-/** The cells of each row, its name first, without the two header rows. */
+/** The cells of each row, its name first, without the header row. */
 const cells = () =>
   screen
     .getAllByRole('row')
-    .slice(2)
+    .slice(1)
     .map(r => [...r.children] as HTMLElement[])
 const texts = () => cells().map(r => r.map(c => c.textContent))
 
@@ -287,13 +287,16 @@ it('tells a count of zero from a search that could not run', async () => {
     ['—', '—', ...Array<string>(3).fill('— No valid tracking')],
   ])
 })
-it('keeps the method behind the experimental mark', async () => {
-  render(panel())
-  const mark = await screen.findByRole('button', { name: 'Experimental' })
-  expect(screen.queryByText(/σ = 60 ms/)).toBeNull()
-  act(() => mark.focus())
-  const method = await screen.findByRole('tooltip')
-  expect(method).toHaveTextContent(/ACC\/DEC v1\.1 .*COD v1\.1.* 25\.0 Hz/)
+it('names the periods that the counts leave out, only where there are any', async () => {
+  const note = () => screen.queryByText(/low or uneven cadence: 2/)
+  const { rerender } = render(panel())
+  await screen.findByRole('table')
+  expect(note()).toBeNull()
+  vi.mocked(commands.analyzePlayer).mockResolvedValue(
+    answer([row({ rejectedSeconds: 1 })], { rejectedPeriods: [2] })
+  )
+  rerender(panel('10'))
+  await waitFor(() => expect(note()).toBeVisible())
 })
 it('goes back to the whole match with a notice, and narrows only when asked', async () => {
   const filter = useUIStore.getState().timelineFilters[mockProject.id]!
