@@ -2,12 +2,12 @@
 
 ## Two repositories
 
-The app looks for updates without a login, so the installers are in a public repository:
+The installers have a repository of their own, apart from the source. Both are public:
 
-| Repository                | Visibility | Holds                                                           |
-| ------------------------- | ---------- | --------------------------------------------------------------- |
-| `ouyang1030/databall_pro` | Private    | Source, CI, this documentation                                  |
-| `ouyang1030/DataballPro`  | Public     | Releases with installers and `latest.json`, and the help centre |
+| Repository                | Holds                                                           |
+| ------------------------- | --------------------------------------------------------------- |
+| `ouyang1030/databall_pro` | Source, CI, this documentation                                  |
+| `ouyang1030/DataballPro`  | Releases with installers and `latest.json`, and the help centre |
 
 GitHub's own token cannot write to the second one, so the workflows use `RELEASE_REPO_TOKEN`.
 A commit of the first does not exist in the second, so its tags are cut from its `main`.
@@ -61,10 +61,10 @@ a secret. **Never change them once a version is out.** Each installed app accept
 updates signed with the key it was built with; with a new key, every user would have to
 install by hand.
 
-`plugins.updater.endpoints` must name the public repository. With the private one, every
+`plugins.updater.endpoints` must name `DataballPro`. With the source repository, every
 update check fails with "Update failed".
 
-### Secrets in the private repository
+### Secrets in the source repository
 
 | Secret                                                                                           | Needed for                                                             |
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |

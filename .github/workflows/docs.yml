@@ -1,6 +1,6 @@
 name: Deploy help center
 
-# The docs source stays in this private repository, but the published site
+# The docs source stays in this repository, but the published site
 # lives on the PUBLIC releases repo so its URL is
 # https://ouyang1030.github.io/DataballPro/ (a project Pages URL is always
 # /<repo>/, and this repo is `databall_pro`). So: build here, push only the

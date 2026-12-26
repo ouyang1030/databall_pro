@@ -328,7 +328,7 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           # Publishing goes to the PUBLIC DataballPro repo, so the
-          # default GITHUB_TOKEN (scoped to this private repo) is not enough.
+          # default GITHUB_TOKEN (scoped to this repo) is not enough.
           # RELEASE_REPO_TOKEN must be a PAT with contents:write on that repo.
           GITHUB_TOKEN: ${{ secrets.RELEASE_REPO_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -344,7 +344,7 @@ jobs:
           VITE_ENABLE_LOGS: 'true'
         with:
           # Artifacts are published to the public releases repo; the source
-          # stays private. The updater endpoint in tauri.conf.json points here.
+          # stays here. The updater endpoint in tauri.conf.json points here.
           owner: ouyang1030
           repo: DataballPro
           # The current commit SHA does not exist in the releases repo, so the
