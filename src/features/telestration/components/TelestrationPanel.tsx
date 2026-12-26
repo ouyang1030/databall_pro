@@ -165,7 +165,7 @@ import {
   snapPointToVisiblePlayerFeet,
 } from '@/features/vfx/lib/trackAnchor'
 import { toggleTimerAt } from '@/features/vfx/lib/timerTime'
-import { resolvePersistenceRoot } from '../lib/persistenceRoot'
+import { resolvePersistenceRoot, trackingVideoId } from '../lib/persistenceRoot'
 import { pathOfPictures } from '../lib/proxy'
 import { findCrossedHold } from '@/features/vfx/lib/holdPlayback'
 import {
@@ -254,7 +254,9 @@ export function TelestrationPanel() {
     reorderClips,
   } = useClipDiscovery()
   const [selectedClip, setSelectedClip] = useState<Clip | null>(null)
-  const selectedVideoId = selectedClip?.name ?? null
+  const selectedVideoId = selectedClip
+    ? trackingVideoId(projectDir, selectedClip.path)
+    : null
   const { projectId, matchEpoch, matchSignal } =
     useTelestrationProject(projectDir)
 
@@ -494,6 +496,7 @@ export function TelestrationPanel() {
     projectId,
     matchEpoch,
     clip: selectedClip,
+    videoId: selectedVideoId,
     durationMs: proxySourceDurationMs,
     fps: frameIndex?.fps ?? null,
     source: sourceVideoSize,
@@ -2298,7 +2301,13 @@ export function TelestrationPanel() {
   const placePlayerPlate = async (point: Vec2Norm) => {
     const timeSec = overlayHandleRef.current?.video?.currentTime ?? 0
     const startMs = currentSourceMs()
-    if (startMs === undefined || !projectId || !selectedClip) return
+    if (
+      startMs === undefined ||
+      !projectId ||
+      !selectedClip ||
+      !selectedVideoId
+    )
+      return
     const box = hitTestVisiblePlayerAt(
       drawStateRef.current.getFrameAt(timeSec)?.detections ?? [],
       point
@@ -2315,7 +2324,7 @@ export function TelestrationPanel() {
     if (match === 'no-boxes') {
       const { status } = await ensureTrackingForFollow({
         projectId,
-        videoId: selectedClip.name,
+        videoId: selectedVideoId,
         videoPath: selectedClip.path,
       })
       toast.info(t(FOLLOW_TRACKING_MESSAGE[status]))

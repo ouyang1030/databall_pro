@@ -41,6 +41,7 @@ interface UsePlayerMatchOptions {
   matchEpoch: number
   projectId: string | null
   clip: { name: string; path: string } | null
+  videoId: string | null
   /** Null until the clip has been probed. */
   durationMs: number | null
   fps: number | null
@@ -69,6 +70,7 @@ export function usePlayerMatch({
   matchEpoch,
   projectId,
   clip,
+  videoId,
   durationMs,
   fps,
   source,
@@ -79,7 +81,7 @@ export function usePlayerMatch({
   useAsyncListener(
     onTrackingComplete,
     scope => {
-      if (scope.projectId === projectId && scope.videoId === clip?.name) {
+      if (scope.projectId === projectId && scope.videoId === videoId) {
         setTrackingEpoch(epoch => epoch + 1)
       }
     },
@@ -88,7 +90,14 @@ export function usePlayerMatch({
 
   let clipTime: Omit<PlayerMatchRequest, 'startMs' | 'endMs'> | null = null
   let fromMatch = true
-  if (project && projectId && clip && source && durationMs !== null) {
+  if (
+    project &&
+    projectId &&
+    clip &&
+    videoId &&
+    source &&
+    durationMs !== null
+  ) {
     const start =
       clip.path === project.videoPath
         ? 0
@@ -96,7 +105,7 @@ export function usePlayerMatch({
     fromMatch = start !== null
     clipTime = {
       projectId,
-      videoId: clip.name,
+      videoId,
       source: { width: source.width, height: source.height },
       startSec: (start ?? 0) * project.driftRate + project.syncOffsetMs / 1000,
       rate: project.driftRate,

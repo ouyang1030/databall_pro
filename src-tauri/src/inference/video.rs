@@ -182,7 +182,7 @@ pub(crate) fn parse_probe(ffmpeg_stderr: &str) -> Option<VideoProbe> {
 }
 
 /// Pick the cheapest decode source for an inference pass: the clip's playback
-/// **proxy** (`<project_dir>/proxies/<stem>.proxy.mp4`) when a fresh one exists,
+/// **proxy** (`<project_dir>/proxies/<source-hash>.proxy.mp4`) when a fresh one exists,
 /// else the original. Returns `(decode_path, source_override)` where
 /// `source_override` is `Some(original_dims)` only when decoding a proxy — that
 /// keeps [`FrameStream`] outputs in source-pixel space. Decoding a ~1080p proxy
@@ -610,11 +610,8 @@ mod tests {
         let clip = Path::new("/proj/clips/In-Possession_1.mp4");
         let project_dir = clip.parent().and_then(|c| c.parent()).expect("project dir");
 
-        assert_eq!(
-            crate::commands::proxy::proxy_path_for(project_dir, clip),
-            std::path::PathBuf::from("/proj/proxies/In-Possession_1.proxy.mp4"),
-            "the decode path derives the project dir two parents up from the clip"
-        );
+        let proxy = crate::commands::proxy::proxy_path_for(project_dir, clip);
+        assert_eq!(proxy.parent(), Some(Path::new("/proj/proxies")));
     }
 
     #[test]
@@ -661,6 +658,19 @@ mod tests {
         let (source, dims) = resolve_decode_source(&ffmpeg, &project, &clip);
         assert_eq!(source, proxy);
         assert_eq!(dims, Some((320, 180)));
+        let other = dir.path().join("camera-b/match.mp4");
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::copy(&clip, &other).unwrap();
+        // Make the first proxy recent enough to pass either mtime check.
+        std::fs::copy(&clip, &proxy).unwrap();
+        assert_eq!(resolve_decode_source(&ffmpeg, &project, &other).0, other);
+        let other_proxy = crate::commands::proxy::proxy_path_for(&project, &other);
+        std::fs::copy(&other, &other_proxy).unwrap();
+        assert_eq!(
+            resolve_decode_source(&ffmpeg, &project, &other).0,
+            other_proxy
+        );
+        assert_eq!(resolve_decode_source(&ffmpeg, &project, &clip).0, proxy);
     }
 
     const TYPICAL_STDERR: &str = "\

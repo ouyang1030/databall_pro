@@ -31,6 +31,7 @@ const clip = {
 const options = {
   matchEpoch: 0,
   projectId: 'project',
+  videoId: './clips/' + clip.name,
   clip: clip as { name: string; path: string } | null,
   durationMs: 12_000 as number | null,
   fps: 25,
@@ -39,6 +40,7 @@ const options = {
 
 const wholeMatch = {
   ...options,
+  videoId: '/videos/match.mp4',
   clip: { name: 'match.mp4', path: '/videos/match.mp4' },
   durationMs: 5_400_000,
 }
@@ -83,7 +85,7 @@ describe('usePlayerMatch', () => {
     expect(prepared).toBe(match)
     expect(mocks.load).toHaveBeenCalledExactlyOnceWith({
       projectId: 'project',
-      videoId: clip.name,
+      videoId: options.videoId,
       source: { width: 1920, height: 1080 },
       startSec: 60 * 1.001 - 5,
       rate: 1.001,
@@ -110,6 +112,7 @@ describe('usePlayerMatch', () => {
   it('has no match data for a clip that does not say when it was', async () => {
     const { result } = render({
       ...options,
+      videoId: './clips/goal.mp4',
       clip: { name: 'goal.mp4', path: '/project/clips/goal.mp4' },
     })
 
@@ -212,6 +215,7 @@ describe('usePlayerMatch', () => {
     // Nothing asks for the match of the other clip, which has no plates.
     rerender({
       ...options,
+      videoId: './clips/Goal_100000_112000_aaaaaaaa.mp4',
       clip: {
         name: 'Goal_100000_112000_aaaaaaaa.mp4',
         path: '/project/clips/Goal_100000_112000_aaaaaaaa.mp4',
@@ -242,7 +246,7 @@ describe('usePlayerMatch', () => {
     await settle(() => result.current.preparePlayerMatchAt(0))
     expect(mocks.load).toHaveBeenCalledTimes(2)
 
-    completed(clip.name)
+    completed(options.videoId)
     await settle(() => result.current.preparePlayerMatchAt(0))
     expect(mocks.load).toHaveBeenCalledTimes(3)
   })
@@ -253,13 +257,17 @@ describe('usePlayerMatch', () => {
     const other = 'Counter_90000_99000_5e6f7a8b.mp4'
     rerender({
       ...options,
+      videoId: './clips/' + other,
       clip: { name: other, path: `/project/clips/${other}` },
       durationMs: 9_000,
     })
     await settle(() => preparePlayerMatchAt(0))
 
     expect(mocks.load).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ videoId: other, startSec: 90 * 1.001 - 5 })
+      expect.objectContaining({
+        videoId: './clips/' + other,
+        startSec: 90 * 1.001 - 5,
+      })
     )
   })
 

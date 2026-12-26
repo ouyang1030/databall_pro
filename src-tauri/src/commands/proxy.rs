@@ -1,7 +1,7 @@
 //! Playback proxies for smooth 4K scrubbing.
 //!
 //! A "proxy" is a lower-resolution (long edge ≤ 1080p), fast-start H.264 copy
-//! of a clip, stored under `<projectDir>/proxies/<stem>.proxy.mp4`. The
+//! of a clip, stored under `<projectDir>/proxies/<source-hash>.proxy.mp4`. The
 //! Telestration `<video>` element plays the proxy so 4K decode + canvas
 //! compositing stay smooth; effects are authored in normalized [0,1]
 //! coordinates and re-rendered at full resolution on export (`burn_in`), so
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use specta::{specta, Type};
 use tauri::{Emitter, Window};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -74,7 +75,7 @@ struct ProxyProgressPayload {
     progress: f64,
 }
 
-/// `<projectDir>/proxies/<clip-stem>.proxy.mp4`.
+/// `<projectDir>/proxies/<source-hash>.proxy.mp4`.
 ///
 /// `pub(crate)` because the AI decode path needs the same answer: it opens
 /// the proxy instead of the 4K original, and it had its own copy of both this
@@ -83,13 +84,14 @@ struct ProxyProgressPayload {
 /// fall back to full-resolution decode with no error, which reads as the
 /// pipeline being slow rather than as a bug.
 pub(crate) fn proxy_path_for(project_dir: &Path, video_path: &Path) -> PathBuf {
-    let stem = video_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| "clip".to_string());
+    // The inference caller can supply a non-canonical path. Include the
+    // directory and extension so two camera feeds never share a proxy.
+    let canonical = video_path.canonicalize();
+    let source = canonical.as_deref().unwrap_or(video_path);
+    let digest = Sha256::digest(source.as_os_str().as_encoded_bytes());
     project_dir
         .join("proxies")
-        .join(format!("{stem}.proxy.mp4"))
+        .join(format!("{digest:x}.proxy.mp4"))
 }
 
 /// A proxy is fresh when it is at least as new as its source (so
@@ -263,7 +265,7 @@ async fn make_proxy(
 /// quietly parks several hundred MB there.
 ///
 /// Only dot-prefixed `.mp4` files are removed, so a published
-/// `<stem>.proxy.mp4` is never touched. Best-effort: a file that cannot be
+/// `<source-hash>.proxy.mp4` is never touched. Best-effort: a file that cannot be
 /// removed (another process still writing it on Windows) is logged and left.
 pub(crate) fn sweep_proxy_temp_files(project_dir: &Path) -> usize {
     let dir = project_dir.join("proxies");
@@ -549,7 +551,19 @@ mod tests {
             Path::new("/proj"),
             Path::new("/proj/clips/In-Possession_1.mp4"),
         );
-        assert_eq!(p, PathBuf::from("/proj/proxies/In-Possession_1.proxy.mp4"));
+        assert_eq!(p.parent(), Some(Path::new("/proj/proxies")));
+        assert!(p.to_string_lossy().ends_with(".proxy.mp4"));
+    }
+
+    #[test]
+    fn proxy_identity_includes_source_directory_and_extension() {
+        let project = Path::new("/project");
+        let path = |name| proxy_path_for(project, Path::new(name));
+        let first = path("/camera-a/match.mp4");
+        assert_ne!(first, path("/camera-b/match.mp4"));
+        assert_ne!(first, path("/camera-a/match.mov"));
+        assert_ne!(first, project.join("proxies/match.proxy.mp4"));
+        assert_eq!(first, path("/camera-a/match.mp4"));
     }
 
     #[test]

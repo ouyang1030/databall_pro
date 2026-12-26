@@ -295,7 +295,7 @@ interface Options {
   projectId: string | null
   /** Filesystem path passed straight through to Tauri commands. */
   videoPath: string | null
-  /** File-system "name" — used as `video_id` in the DuckDB schema. */
+  /** Project-relative or external clip path — used as `video_id` in the DuckDB schema. */
   videoId: string | null
 }
 

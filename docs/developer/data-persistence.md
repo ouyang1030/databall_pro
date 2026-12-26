@@ -24,7 +24,7 @@ again from the video into `proxies/`. A Rust command reads and writes all of it,
 ├── clips/                           clips cut from the video
 ├── provider-data/<dataset id>/      sources.zip, the imported files, and exports/
 └── proxies/
-    ├── <name>.proxy.mp4             at most 1080p and never HDR, for smooth playback
+    ├── <source-hash>.proxy.mp4      at most 1080p and never HDR, for smooth playback
     └── <name>-<hash>.index.json     the time of every frame
 
 <app data folder>/
@@ -35,9 +35,9 @@ again from the video into `proxies/`. A Rust command reads and writes all of it,
 └── live-ffmpeg.pids                 running captures, see ffmpeg-runtime.md
 ```
 
-The hash in an index name comes from the video's full path, so that two videos named
-`match.mp4` do not share one index. Do the same for every new cache by video. An index or a
-playback copy older than its video is made again.
+The frame index and playback proxy both use a hash of the source path. Two videos named
+`match.mp4` in different folders have separate caches. Playback and AI decoding use the
+same proxy. Moving the source or replacing it with a newer file rebuilds these caches.
 
 ## Paths stored inside a project
 
@@ -53,10 +53,15 @@ file uses both from the start.
 | Drawings and freeze frames      | Relative path of the clip | Works, except for clips outside the folder |
 | Clips of annotations            | Relative path of the clip | Works                                      |
 | The main video                  | Relative path             | Works, or is relinked if it lies outside   |
-| AI tracking, calibration        | File name of the clip     | Works                                      |
-| Playback copies                 | File name of the clip     | Works                                      |
+| AI tracking, calibration        | Relative path of the clip | Works, except for clips outside the folder |
+| Playback copies                 | Full path of the clip     | Made again                                 |
 | Frame indexes                   | Full path of the clip     | Made again                                 |
 | Recent projects, order of clips | This computer             | Not copied                                 |
+
+Telestration identifies a clip by `./` followed by its path inside the project, or by
+its full path for external clips. Older calibration and AI records identified only by
+filename stay in the database. Their source is ambiguous, so recalibrate and run tracking
+again for those clips.
 
 - Everything that reads `projects.video_path` must resolve it, also a query that does not
   go through `load_project`. The fused export is one: with an unresolved path it would find no frame index, go on with an even clock and be out of step, without an error.
