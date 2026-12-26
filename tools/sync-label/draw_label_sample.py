@@ -10,6 +10,8 @@ import csv
 import random
 import re
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 SEED = 20261012
 # (label, F24 type ids, quota per match; None = take all)
@@ -25,7 +27,7 @@ TERMINATION_PASSES = 50
 
 
 def main(source, target):
-    text = open(source, encoding="utf-8", errors="replace").read()
+    text = Path(source).read_text(encoding="utf-8", errors="replace")
     events = [dict(re.findall(r'(\w+)="([^"]*)"', tag)) for tag in re.findall(r"<Event ([^>]*)>", text)]
     playable = [e for e in events if e.get("period_id") in {"1", "2"} and e.get("player_id")]
     rng = random.Random(SEED)
@@ -49,10 +51,16 @@ def main(source, target):
                 }
             )
     rows.sort(key=lambda r: (int(r["period_id"]), int(r["min"]), int(r["sec"]), int(r["source_event_id"])))
-    with open(target, "w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+    if not rows:
+        raise ValueError("No eligible F24 events. The sample was left unchanged.")
+    target = Path(target)
+    with TemporaryDirectory(dir=target.parent) as temp:
+        sample = Path(temp) / "sample.csv"
+        with sample.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        sample.replace(target)
     counts = {}
     for row in rows:
         counts[row["stratum"]] = counts.get(row["stratum"], 0) + 1
@@ -60,4 +68,7 @@ def main(source, target):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    try:
+        main(sys.argv[1], sys.argv[2])
+    except ValueError as error:
+        sys.exit(str(error))
