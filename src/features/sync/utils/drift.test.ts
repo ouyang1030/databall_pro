@@ -20,6 +20,7 @@ describe('parseDriftRate', () => {
 
   it('rejects text that is not a positive number', () => {
     for (const text of [
+      '9'.repeat(400),
       '',
       'abc',
       '1.2.3',

@@ -924,6 +924,7 @@
   "pitch.import.success": "Anbieter-Tracking erfolgreich ersetzt",
   "pitch.import.unchanged": "Diese Anbieter-Trackingdatei ist bereits geladen",
   "pitch.import.failed": "Anbieter-Tracking konnte nicht ersetzt werden",
+  "pitch.import.metadataFailed": "Spieldetails konnten nicht geladen werden. Spieler und Ereignisse sind nicht verfügbar.",
   "pitch.replace.title": "Anbieter-Tracking ersetzen?",
   "pitch.replace.description": "Dadurch werden {{count}} aktuell geladene Frames durch Daten aus {{file}} ersetzt.",
   "pitch.replace.cancel": "Abbrechen",

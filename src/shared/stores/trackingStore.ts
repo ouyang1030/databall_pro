@@ -402,22 +402,25 @@ export const useTrackingStore = create<TrackingState>()(
           error: null,
         })
         let unlistenProgress: UnlistenFn | null = null
+        const inProject = captureProjectGuard()
         try {
           unlistenProgress = await listen<ProviderImportProgressPayload>(
             'provider-import-progress',
             event => {
-              set({ providerImportProgress: event.payload })
+              if (inProject()) set({ providerImportProgress: event.payload })
             }
           )
           // Every source — CSV import included — goes through the provider
           // bundle importer, so there is no boolean-returning fallback to
           // branch on. The old `typeof` guard silently routed nothing.
+          if (!inProject()) return 'failed'
           const result = await commands.importProviderBundle(
             project,
             selectedPaths,
             identityResolutions,
             overrides
           )
+          if (!inProject()) return 'failed'
           if (result.status === 'error') {
             logger.error('Failed to import tracking data', {
               error: result.error,
@@ -444,6 +447,7 @@ export const useTrackingStore = create<TrackingState>()(
           // provider frames; otherwise replacement briefly reports success
           // while the old dataset is still rendered.
           const loaded = await get().loadTrackingData()
+          if (!inProject()) return 'failed'
           if (!loaded) {
             set({
               isImporting: false,
@@ -465,6 +469,7 @@ export const useTrackingStore = create<TrackingState>()(
           }
           return imported ? 'imported' : 'unchanged'
         } catch (error) {
+          if (!inProject()) return 'failed'
           logger.error('Failed to import tracking data', { error })
           set({
             isImporting: false,
@@ -496,15 +501,18 @@ export const useTrackingStore = create<TrackingState>()(
         const project = useProjectStore.getState().currentProject
         if (!project) return
         const projectId = project.id
+        const inProject = captureProjectGuard()
+        const generation = providerWindowGeneration
         try {
           const result = await commands.detectDataGaps(projectId)
           if (result.status === 'error') {
             throw new Error(result.error.message)
           }
-          if (useProjectStore.getState().currentProject?.id === projectId) {
+          if (inProject() && generation === providerWindowGeneration) {
             set({ gaps: result.data })
           }
         } catch (error) {
+          if (!inProject() || generation !== providerWindowGeneration) return
           logger.error('Failed to load gaps', { error })
           set({ error: String(error) })
         }
@@ -568,7 +576,10 @@ export const useTrackingStore = create<TrackingState>()(
           ] ?? false
         set({
           syncOffset: project.syncOffsetMs / 1000.0,
-          driftRate: project.driftRate,
+          driftRate:
+            Number.isFinite(project.driftRate) && project.driftRate > 0
+              ? project.driftRate
+              : 1,
           pitchFlipped: flipped,
         })
       },
@@ -579,7 +590,7 @@ export const useTrackingStore = create<TrackingState>()(
         const loadGeneration = activateProviderWindowScope(project.id)
 
         const openedAt = performance.now()
-        set({ isLoading: true, error: null })
+        set({ isLoading: true, error: null, gaps: [] })
         try {
           // Sync offset initialization is now handled explicitly via initFromProject
           // to avoid overwriting user changes during re-imports or data updates.
@@ -605,6 +616,13 @@ export const useTrackingStore = create<TrackingState>()(
           set({
             frames: [],
             residentWindows: [],
+            isWindowLoading: false,
+            providerAnalysis: null,
+            trackedPlayers: [],
+            homeGkId: null,
+            awayGkId: null,
+            formationResult: null,
+            hasUnreadablePrePipelineTracking: false,
             extent,
             hasData: hasImported,
             hasImportedTrackingData: hasImported,
@@ -626,11 +644,11 @@ export const useTrackingStore = create<TrackingState>()(
                 set({ hasUnreadablePrePipelineTracking: result.data })
               })
               .catch(error => {
+                if (!isCurrentProviderWindowScope(project.id, loadGeneration))
+                  return
                 logger.warn('Failed to inspect legacy tracking rows', { error })
                 set({ error: String(error) })
               })
-          } else {
-            set({ hasUnreadablePrePipelineTracking: false })
           }
 
           // Warm the first window so Pitch renders immediately after opening.
@@ -679,6 +697,15 @@ export const useTrackingStore = create<TrackingState>()(
             }
             logger.error('Failed to load tracking metadata', { error })
             set({ error: String(error) })
+            toast.error(i18n.t('pitch.import.metadataFailed'), {
+              action: {
+                label: i18n.t('about.retry'),
+                onClick: () => {
+                  if (isCurrentProviderWindowScope(project.id, loadGeneration))
+                    void get().loadTrackingData()
+                },
+              },
+            })
           })
 
           // Whole-table diagnostics run after the first window so they cannot
@@ -838,7 +865,9 @@ export const useTrackingStore = create<TrackingState>()(
       },
 
       setSyncOffset: offset => set({ syncOffset: offset }),
-      setDriftRate: rate => set({ driftRate: rate }),
+      setDriftRate: rate => {
+        if (Number.isFinite(rate) && rate > 0) set({ driftRate: rate })
+      },
       setPitchFlipped: flipped => {
         set({ pitchFlipped: flipped })
         // Persist per-project so the orientation survives reopening the project.

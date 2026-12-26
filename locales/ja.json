@@ -830,6 +830,7 @@
   "pitch.import.success": "プロバイダートラッキングデータの置換に成功しました",
   "pitch.import.unchanged": "このプロバイダートラッキングファイルは既に読み込まれています",
   "pitch.import.failed": "プロバイダートラッキングデータを置換できませんでした",
+  "pitch.import.metadataFailed": "試合の詳細を読み込めませんでした。選手とイベントの情報を利用できません。",
   "pitch.replace.title": "プロバイダートラッキングデータを置換しますか？",
   "pitch.replace.description": "現在読み込まれている {{count}} フレームを {{file}} のデータで置換します。",
   "pitch.replace.cancel": "キャンセル",

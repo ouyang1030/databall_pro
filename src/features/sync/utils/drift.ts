@@ -25,5 +25,5 @@ export function parseDriftRate(text: string): number | null {
   const trimmed = text.trim().replace(',', '.')
   if (!/^\d*\.?\d+$|^\d+\.$/.test(trimmed)) return null
   const rate = roundDriftRate(Number(trimmed))
-  return rate > 0 ? rate : null
+  return Number.isFinite(rate) && rate > 0 ? rate : null
 }

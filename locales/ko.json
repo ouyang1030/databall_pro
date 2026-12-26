@@ -830,6 +830,7 @@
   "pitch.import.success": "제공업체 추적 데이터가 성공적으로 교체되었습니다",
   "pitch.import.unchanged": "이 제공업체 추적 파일은 이미 로드되어 있습니다",
   "pitch.import.failed": "제공업체 추적 데이터를 교체할 수 없습니다",
+  "pitch.import.metadataFailed": "경기 세부 정보를 불러오지 못했습니다. 선수 및 이벤트 정보를 사용할 수 없습니다.",
   "pitch.replace.title": "제공업체 추적 데이터를 교체하시겠습니까?",
   "pitch.replace.description": "현재 로드된 {{count}}개 프레임을 {{file}}의 데이터로 교체합니다.",
   "pitch.replace.cancel": "취소",

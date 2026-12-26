@@ -173,6 +173,7 @@ export function SyncControls({ className }: { className?: string }) {
           variant="outline"
           size="icon"
           className="h-5 w-5"
+          disabled={roundDriftRate(driftRate - 0.001) <= 0}
           onClick={() => setDriftRate(roundDriftRate(driftRate - 0.001))}
           title="-0.001"
         >

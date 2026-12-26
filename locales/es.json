@@ -919,6 +919,7 @@
   "pitch.import.success": "Seguimiento del proveedor reemplazado correctamente",
   "pitch.import.unchanged": "Este archivo de seguimiento del proveedor ya está cargado",
   "pitch.import.failed": "No se pudo reemplazar el seguimiento del proveedor",
+  "pitch.import.metadataFailed": "No se pudieron cargar los detalles del partido. Los jugadores y eventos no están disponibles.",
   "pitch.replace.title": "¿Reemplazar el seguimiento del proveedor?",
   "pitch.replace.description": "Esto reemplazará los {{count}} fotogramas cargados con los datos de {{file}}.",
   "pitch.replace.cancel": "Cancelar",

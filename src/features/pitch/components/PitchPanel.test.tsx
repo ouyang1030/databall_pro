@@ -351,6 +351,42 @@ describe('PitchPanel provider CSV replacement', () => {
     ).toBeInTheDocument()
   })
 
+  it('drops preflight results from a previous project even after switching back', async () => {
+    const initial = useProjectStore.getState().currentProject
+    const preflight = await commands.preflightProviderBundle(['/matches/a.csv'])
+    let finish!: () => void
+    vi.mocked(commands.preflightProviderBundle).mockImplementationOnce(
+      async () => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+        return preflight
+      }
+    )
+    await dropOnPitch('/matches/a.csv')
+    await act(async () => {
+      useProjectStore
+        .getState()
+        .setCurrentProject({ id: 'B', projectDir: '/B' } as Project)
+      useProjectStore.getState().setCurrentProject(initial)
+      finish()
+    })
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+
+  it('dismisses the replacement prompt when the project changes', async () => {
+    const initial = useProjectStore.getState().currentProject
+    await dropOnPitch('/matches/a.csv')
+    await screen.findByRole('alertdialog')
+    act(() =>
+      useProjectStore
+        .getState()
+        .setCurrentProject({ id: 'B', projectDir: '/B' } as Project)
+    )
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    act(() => useProjectStore.getState().setCurrentProject(initial))
+  })
+
   it('requires confirmation before replacing loaded provider data', async () => {
     const importTrackingData = vi.fn().mockResolvedValue('imported')
     useTrackingStore.setState({ importTrackingData })
@@ -595,6 +631,26 @@ describe('PitchPanel provider CSV replacement', () => {
         )
       })
       expect(importTrackingData).toHaveBeenCalled()
+    })
+
+    it('skips the follow-up timeline after changing projects mid-import', async () => {
+      fifaDelivery(1500)
+      const importTrackingData = vi.fn().mockImplementation(async () => {
+        useProjectStore
+          .getState()
+          .setCurrentProject({ id: 'B', projectDir: '/B' } as Project)
+        return 'imported'
+      })
+      useTrackingStore.setState({ importTrackingData })
+      await dropOnPitch('/delivery')
+      await screen.findByText('FIFA timeline → annotations')
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole('button', { name: 'Replace Tracking' })
+        )
+      })
+      expect(importTrackingData).toHaveBeenCalledOnce()
+      expect(importFifaTimeline).not.toHaveBeenCalled()
     })
 
     it('imports no timeline when the provider import fails', async () => {

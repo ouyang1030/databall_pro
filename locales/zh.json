@@ -951,6 +951,7 @@
   "pitch.import.success": "提供商追踪数据已成功替换",
   "pitch.import.unchanged": "该提供商追踪文件已加载",
   "pitch.import.failed": "无法替换提供商追踪数据",
+  "pitch.import.metadataFailed": "比赛详情加载失败，球员和事件信息暂不可用。",
   "pitch.replace.title": "替换提供商追踪数据？",
   "pitch.replace.description": "这会使用 {{file}} 中的数据替换当前加载的 {{count}} 帧。",
   "pitch.replace.cancel": "取消",

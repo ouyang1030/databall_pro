@@ -919,6 +919,7 @@
   "pitch.import.success": "Suivi fournisseur remplacé avec succès",
   "pitch.import.unchanged": "Ce fichier de suivi fournisseur est déjà chargé",
   "pitch.import.failed": "Impossible de remplacer le suivi fournisseur",
+  "pitch.import.metadataFailed": "Impossible de charger les détails du match. Les joueurs et les événements sont indisponibles.",
   "pitch.replace.title": "Remplacer le suivi fournisseur ?",
   "pitch.replace.description": "Cette action remplacera les {{count}} images chargées par les données de {{file}}.",
   "pitch.replace.cancel": "Annuler",

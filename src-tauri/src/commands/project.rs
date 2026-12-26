@@ -405,6 +405,10 @@ pub async fn open_project(
         Some(Path::new(&project.video_path)),
     );
 
+    if !ends_live_capture {
+        return Ok(project);
+    }
+
     // Persisting the convenience "last project" pointer must not make an
     // otherwise valid project fail to open, but failures remain observable.
     use crate::commands::preferences::{load_preferences, save_preferences};
@@ -474,6 +478,12 @@ fn open_project_blocking(
         return Err(AppError::Validation(
             "Not a valid research project folder".into(),
         ));
+    }
+
+    // An auxiliary window may still have the previous project's URL.
+    // Only attach through the path-checked read, never prepare a switch.
+    if !ends_live_capture {
+        return load_project(sqlite, &project_dir);
     }
 
     // Capture the old generation before preparing the candidates. The commit
@@ -628,7 +638,7 @@ pub async fn update_project_sync_offset(
 
         let sqlite_path = project_dir.join("project.sqlite");
         let now = chrono_now();
-        let drift = drift_rate.unwrap_or(1.0);
+        let drift = validated_drift(drift_rate)?;
 
         // Update sync offset and drift rate (this directory's row only).
         let dir = project_dir.clone();
@@ -728,6 +738,16 @@ fn chrono_now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+fn validated_drift(rate: Option<f64>) -> AppResult<f64> {
+    let rate = rate.unwrap_or(1.0);
+    if !rate.is_finite() || rate <= 0.0 {
+        return Err(AppError::Validation(
+            "The project's drift rate must be positive".into(),
+        ));
+    }
+    Ok(rate)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,6 +760,15 @@ mod tests {
         db.connect(path).unwrap();
         db.init_schema().unwrap();
         db
+    }
+
+    #[test]
+    fn rejects_invalid_drift_before_saving() {
+        for rate in [0.0, -0.001, f64::INFINITY, f64::NAN] {
+            assert!(validated_drift(Some(rate)).is_err());
+        }
+        assert_eq!(validated_drift(Some(0.001)).unwrap(), 0.001);
+        assert_eq!(validated_drift(None).unwrap(), 1.0);
     }
 
     #[test]
@@ -937,6 +966,15 @@ mod tests {
         create_in(&busy, &project_dir).unwrap_err();
 
         assert_eq!(entries(&project_dir), ["notes.txt"]);
+    }
+
+    #[test]
+    fn auxiliary_windows_can_only_read_the_attached_project() {
+        let busy = busy_project();
+        insert_project(&busy.sqlite, "open", "Open", "2026-01-01");
+        assert!(load_project(&busy.sqlite, &busy.parent.join("Old")).is_err());
+        let current = load_project(&busy.sqlite, &busy.parent.join("Open")).unwrap();
+        assert_eq!(current.id, "open");
     }
 
     #[test]

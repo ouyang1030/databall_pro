@@ -9,7 +9,10 @@ import {
   type ProviderImportOverrides,
 } from '@/lib/tauri-bindings'
 import { Button } from '@/components/ui/button'
-import { useProjectStore } from '@/shared/stores/projectStore'
+import {
+  captureProjectGuard,
+  useProjectStore,
+} from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useUIStore } from '@/shared/stores/uiStore'
 import {
@@ -218,6 +221,7 @@ export function PitchPanel() {
   const updatePreferences = useUpdatePreferences()
 
   const currentProjectId = useProjectStore(state => state.currentProject?.id)
+  const projectEpoch = useProjectStore(state => state.projectEpoch)
   // FIFA timelines are placed through the synchronization.
   const videoSynchronized = useProjectStore(
     state => (state.currentProject?.syncOffsetMs ?? 0) !== 0
@@ -261,10 +265,12 @@ export function PitchPanel() {
 
   const panelRef = useRef<HTMLDivElement>(null)
   const [dragState, setDragState] = useState<DragState>('idle')
-  const [pendingSelection, setPendingSelection] = useState<{
+  const [selection, setPendingSelection] = useState<{
+    epoch: number
     paths: string[]
     preflight: ProviderBundlePreflight
   } | null>(null)
+  const pendingSelection = selection?.epoch === projectEpoch ? selection : null
   const [identitySelections, setIdentitySelections] = useState<
     Record<string, string>
   >({})
@@ -325,11 +331,13 @@ export function PitchPanel() {
     overrides?: ProviderImportOverrides,
     timeline: FifaTimelineRequest | null = null
   ) => {
+    const inProject = captureProjectGuard()
     const outcome = await importTrackingData(
       paths,
       identityResolutions,
       overrides
     )
+    if (!inProject()) return
     if (outcome === 'imported') {
       toast.success(t('pitch.import.success'))
     } else if (outcome === 'unchanged') {
@@ -347,8 +355,10 @@ export function PitchPanel() {
   }
 
   const requestProviderImport = async (paths: string[]) => {
-    if (isImporting) return
+    if (isImporting || projectEpoch !== useProjectStore.getState().projectEpoch)
+      return
     const preflightResult = await commands.preflightProviderBundle(paths)
+    if (projectEpoch !== useProjectStore.getState().projectEpoch) return
     if (preflightResult.status === 'error') {
       toast.error(preflightResult.error.message)
       return
@@ -397,7 +407,7 @@ export function PitchPanel() {
         (useProjectStore.getState().currentProject?.syncOffsetMs ?? 0) !== 0
       )
     )
-    setPendingSelection({ paths, preflight })
+    setPendingSelection({ paths, preflight, epoch: projectEpoch })
   }
   const requestProviderImportEvent = useEffectEvent(requestProviderImport)
 
@@ -1564,7 +1574,10 @@ export function PitchPanel() {
             onClick={() => {
               const selection = pendingSelection
               setPendingSelection(null)
-              if (selection) {
+              if (
+                selection &&
+                selection.epoch === useProjectStore.getState().projectEpoch
+              ) {
                 if (
                   currentProjectId &&
                   (editableHomeTeam || editableAwayTeam)

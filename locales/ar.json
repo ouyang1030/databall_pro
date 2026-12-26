@@ -1012,6 +1012,7 @@
   "pitch.import.success": "تم استبدال تتبع المزود بنجاح",
   "pitch.import.unchanged": "ملف تتبع المزود هذا محمل بالفعل",
   "pitch.import.failed": "تعذر استبدال تتبع المزود",
+  "pitch.import.metadataFailed": "تعذّر تحميل تفاصيل المباراة. بيانات اللاعبين والأحداث غير متاحة.",
   "pitch.replace.title": "استبدال تتبع المزود؟",
   "pitch.replace.description": "سيؤدي هذا إلى استبدال {{count}} إطار محمل حالياً ببيانات من {{file}}.",
   "pitch.replace.cancel": "إلغاء",

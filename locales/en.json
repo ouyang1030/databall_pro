@@ -979,6 +979,7 @@
   "pitch.import.success": "Provider tracking replaced successfully",
   "pitch.import.unchanged": "This provider tracking file is already loaded",
   "pitch.import.failed": "Provider tracking could not be replaced",
+  "pitch.import.metadataFailed": "Match details failed to load. Players and events are unavailable.",
   "pitch.replace.title": "Replace Provider Tracking?",
   "pitch.replace.description": "This will replace {{count}} currently loaded frames with data from {{file}}.",
   "pitch.replace.cancel": "Cancel",

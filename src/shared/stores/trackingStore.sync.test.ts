@@ -99,6 +99,10 @@ const mockProject = vi.hoisted(() => ({
 }))
 
 vi.mock('./projectStore', () => ({
+  captureProjectGuard: () => {
+    const id = mockProject.state.currentProject.id
+    return () => mockProject.state.currentProject.id === id
+  },
   useProjectStore: { getState: () => mockProject.state },
 }))
 
@@ -205,6 +209,15 @@ describe('TrackingStore Sync Logic', () => {
     })
 
     expect(result.current.syncOffset).toBeCloseTo(-10.0)
+  })
+
+  it('rejects invalid clock rates without changing the last valid value', () => {
+    const { setDriftRate } = useTrackingStore.getState()
+    setDriftRate(0.001)
+    for (const rate of [0, -0.001, NaN, Infinity]) {
+      setDriftRate(rate)
+      expect(useTrackingStore.getState().driftRate).toBe(0.001)
+    }
   })
 
   it('handles drift rate', () => {
@@ -416,6 +429,57 @@ describe('TrackingStore Sync Logic', () => {
   })
 
   describe('provider tracking data flags', () => {
+    it.each([
+      'loadActiveProviderAnalysisData',
+      'loadTrackedPlayers',
+      'loadTrackedGoalkeepers',
+    ] as const)(
+      'drops previous data while %s is pending and allows retry after failure',
+      async command => {
+        vi.mocked(commands.loadTrackingExtent).mockResolvedValue({
+          status: 'ok',
+          data: { startTimestamp: 10, endTimestamp: 10.2, frameCount: 3 },
+        })
+        useTrackingStore.setState({
+          providerAnalysis: { events: [] } as never,
+          trackedPlayers: [{ id: 'old' } as never],
+          homeGkId: 'old',
+          awayGkId: 'old',
+          formationResult: {} as never,
+        })
+        let fail!: (reason: Error) => void
+        vi.mocked(commands[command]).mockReturnValueOnce(
+          new Promise<never>((_, reject) => {
+            fail = reject
+          })
+        )
+        const show = vi.spyOn(toast, 'error').mockImplementation(() => 0)
+        await useTrackingStore.getState().loadTrackingData()
+        expect(useTrackingStore.getState()).toMatchObject({
+          hasData: true,
+          providerAnalysis: null,
+          trackedPlayers: [],
+          homeGkId: null,
+          awayGkId: null,
+          formationResult: null,
+        })
+        fail(new Error('metadata unavailable'))
+        await vi.waitFor(() => expect(show).toHaveBeenCalled())
+        expect(useTrackingStore.getState().error).toContain(
+          'metadata unavailable'
+        )
+        const action = show.mock.calls.at(-1)?.[1]?.action
+        if (!action || typeof action !== 'object' || !('onClick' in action))
+          throw new Error('Missing retry')
+        action.onClick({} as never)
+        await vi.waitFor(() =>
+          expect(commands[command]).toHaveBeenCalledTimes(2)
+        )
+        expect(useTrackingStore.getState().error).toBeNull()
+        show.mockRestore()
+      }
+    )
+
     it('treats provider frames as imported tracking data', async () => {
       vi.mocked(commands.loadTrackingExtent).mockResolvedValue({
         status: 'ok',
