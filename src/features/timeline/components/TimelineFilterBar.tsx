@@ -2,15 +2,7 @@ import { X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { TeamNames } from '@/features/annotation/utils/annotationTeam'
 import { filterParts } from '../utils/filterText'
-import {
-  filterCount,
-  NO_FILTER,
-  type TimelineFilter,
-} from '../utils/timelineFilter'
-
-const stopActivationKeys = (e: React.KeyboardEvent) => {
-  if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
-}
+import { filterCount, type TimelineFilter } from '../utils/timelineFilter'
 
 /** The line above the rows naming what filters them, each part removable. */
 export function TimelineFilterBar({
@@ -46,21 +38,15 @@ export function TimelineFilterBar({
               className="rounded p-0.5 text-muted-foreground hover:text-foreground"
               aria-label={t('timeline.filter.remove', { name: part.text })}
               onClick={() => onChange(part.without)}
-              onKeyDown={stopActivationKeys}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+              }}
             >
               <X className="h-2.5 w-2.5" aria-hidden="true" />
             </button>
           </span>
         ))}
       </div>
-      <button
-        type="button"
-        className="shrink-0 hover:text-foreground hover:underline"
-        onClick={() => onChange(NO_FILTER)}
-        onKeyDown={stopActivationKeys}
-      >
-        {t('timeline.filter.clearAll')}
-      </button>
     </div>
   )
 }

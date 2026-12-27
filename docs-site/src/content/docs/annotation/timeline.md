@@ -58,7 +58,7 @@ match as well. For example, **Build up**, with **Left** and **Right** under Side
 **Successful** under Outcome, gives the successful build-ups on either side.
 
 A line above the rows names your choices. Remove one with its ×, or all with **Clear
-all**. The selected clip stays visible even if it does not match.
+filter** in **Find and filter**. The selected clip stays visible even if it does not match.
 
 The project has only this one filter. The matrix, the analysis tools and the exports
 use it too, and each project remembers it.

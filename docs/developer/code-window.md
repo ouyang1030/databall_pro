@@ -493,6 +493,8 @@ selection until the session ends.
 is selected; an ineligible selected label leaves the action disabled with a
 reason. The overlap toggle is a sibling rendered immediately after it, before
 the zoom controls, and is hidden while the project has no annotations.
+`TimelineRetagStatus` shows the hint, draft or error to the left of the filter
+icon, so the toolbar icons stay in place.
 
 Overlap detection reads committed annotations passing the FIFA and team
 filters and the Timeline filter across all rows, and compares them within one source

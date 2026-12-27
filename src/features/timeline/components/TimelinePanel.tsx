@@ -1,4 +1,7 @@
-import { TimelineRetagControl } from './TimelineRetagControl'
+import {
+  TimelineRetagControl,
+  TimelineRetagStatus,
+} from './TimelineRetagControl'
 import { TimelineOverlapControl } from './TimelineOverlapControl'
 import { TimelineOverlapMarkers } from './TimelineOverlapMarkers'
 import { detectSourceOverlaps } from '../utils/detectAnnotationOverlaps'
@@ -487,6 +490,7 @@ export function TimelinePanel() {
               onClose={() => useClipPlaylistStore.getState().end()}
             />
           )}
+          <TimelineRetagStatus />
           <TimelineFilterMenu
             filter={filter}
             options={filterOptions}

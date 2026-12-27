@@ -612,7 +612,6 @@
   "timeline.filter.outOfRange": "프레임은 0에서 {{last}} 사이여야 합니다",
   "timeline.filter.filtered": "필터 적용:",
   "timeline.filter.remove": "{{name}} 제거",
-  "timeline.filter.clearAll": "모두 지우기",
   "timeline.filter.clear": "필터 지우기",
   "timeline.filter.noMatch": "필터와 일치하는 주석이 없습니다",
   "matrix.open": "매트릭스 열기",

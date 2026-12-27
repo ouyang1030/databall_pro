@@ -584,6 +584,16 @@ describe('timeline and Code Window interaction', () => {
     expect(
       screen.getByRole('button', { name: 'Save tag change' })
     ).toHaveAttribute('aria-pressed', 'true')
+    // The hint sits before the filter and matrix icons, not between them and
+    // the replacement icon.
+    const hint = screen.getByText(/^Choose a Code Window tag/)
+    const filterButton = screen.getByRole('button', {
+      name: /^Find and filter/,
+    })
+    expect(
+      hint.compareDocumentPosition(filterButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /Press/ }))
     expect(document.querySelector('[data-annotation-id="a"]')).toHaveAttribute(
       'data-retag-draft',

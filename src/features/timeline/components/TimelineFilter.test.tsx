@@ -177,7 +177,9 @@ describe('Timeline filter', () => {
       screen.getByRole('button', { name: 'Remove Outcome: Won' })
     )
     expect(shownClips()).toEqual(['a', 'b'])
-    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.queryByRole('button', { name: /^Clear/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: /^Find and filter/ }))
+    await user.click(screen.getByRole('button', { name: 'Clear filter' }))
     expect(shownClips()).toEqual(['a', 'b', 'c'])
   })
 

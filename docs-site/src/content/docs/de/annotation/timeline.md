@@ -61,8 +61,9 @@ sich; alles andere muss zugleich zutreffen. Beispiel: **Spielaufbau**, dazu **Li
 **Rechts** unter Seite und **Erfolgreich** unter Ergebnis, ergibt die erfolgreichen
 Aufbauten über beide Seiten.
 
-Eine Zeile über den Spuren nennt deine Auswahl. Das × entfernt einen Eintrag, **Alle
-entfernen** alle. Der ausgewählte Clip bleibt sichtbar, auch wenn er nicht passt.
+Eine Zeile über den Spuren nennt deine Auswahl. Das × entfernt einen Eintrag, **Filter
+zurücksetzen** unter **Suchen und filtern** alle. Der ausgewählte Clip bleibt sichtbar,
+auch wenn er nicht passt.
 
 Das Projekt hat nur diesen einen Filter. Matrix, Analysewerkzeuge und Exporte nutzen ihn
 ebenfalls, und jedes Projekt merkt sich seinen.

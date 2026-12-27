@@ -761,7 +761,6 @@
   "timeline.filter.outOfRange": "يجب أن يكون الإطار بين 0 و{{last}}",
   "timeline.filter.filtered": "تمت التصفية:",
   "timeline.filter.remove": "إزالة {{name}}",
-  "timeline.filter.clearAll": "مسح الكل",
   "timeline.filter.clear": "مسح عامل التصفية",
   "timeline.filter.noMatch": "لا يوجد تعليق يطابق عامل التصفية",
   "matrix.open": "فتح المصفوفة",

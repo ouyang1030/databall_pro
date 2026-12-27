@@ -764,7 +764,6 @@
   "timeline.filter.outOfRange": "Frame must be between 0 and {{last}}",
   "timeline.filter.filtered": "Filtered:",
   "timeline.filter.remove": "Remove {{name}}",
-  "timeline.filter.clearAll": "Clear all",
   "timeline.filter.clear": "Clear filter",
   "timeline.filter.noMatch": "No annotation matches the filter",
   "matrix.open": "Open Matrix",

@@ -736,7 +736,6 @@
   "timeline.filter.outOfRange": "帧号须在 0 到 {{last}} 之间",
   "timeline.filter.filtered": "已筛选：",
   "timeline.filter.remove": "去掉 {{name}}",
-  "timeline.filter.clearAll": "全部清除",
   "timeline.filter.clear": "清除筛选",
   "timeline.filter.noMatch": "没有符合筛选的标注",
   "matrix.open": "打开矩阵",

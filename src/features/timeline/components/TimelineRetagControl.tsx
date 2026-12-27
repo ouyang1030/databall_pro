@@ -17,10 +17,40 @@ import {
   tagPath,
 } from '@/features/annotation/utils/annotationTag'
 
-export function TimelineRetagControl() {
+/** What the replacement is waiting for, or why it failed. */
+export function TimelineRetagStatus() {
   const { t } = useTranslation()
   const session = useAnnotationRetagStore(state => state.session)
   const error = useAnnotationRetagStore(state => state.error)
+  const hasSelection = useAnnotationStore(state =>
+    state.annotations.some(a => a.id === state.selectedAnnotationId)
+  )
+  if (!hasSelection && !session) return null
+  const status =
+    error ??
+    (session
+      ? session.draftTag
+        ? t('timeline.retag.preview', {
+            from: tagPath(session.originalTag),
+            to: tagPath(session.draftTag),
+          })
+        : t('timeline.retag.choose')
+      : null)
+  if (!status) return null
+  return (
+    <span
+      role={error ? 'alert' : 'status'}
+      title={status}
+      className={`max-w-72 truncate text-[10px] me-2 ${error ? 'text-destructive' : 'text-cyan-400'}`}
+    >
+      {status}
+    </span>
+  )
+}
+
+export function TimelineRetagControl() {
+  const { t } = useTranslation()
+  const session = useAnnotationRetagStore(state => state.session)
   const annotation = useAnnotationStore(state =>
     state.annotations.find(a => a.id === state.selectedAnnotationId)
   )
@@ -48,66 +78,45 @@ export function TimelineRetagControl() {
       : available
         ? t('timeline.retag.change')
         : t('timeline.retag.unavailable')
-  const status =
-    error ??
-    (session
-      ? session.draftTag
-        ? t('timeline.retag.preview', {
-            from: tagPath(session.originalTag),
-            to: tagPath(session.draftTag),
-          })
-        : t('timeline.retag.choose')
-      : null)
   return (
-    <>
-      {status && (
+    <Tooltip>
+      <TooltipTrigger asChild>
         <span
-          role={error ? 'alert' : 'status'}
-          title={status}
-          className={`max-w-72 truncate text-[10px] me-2 ${error ? 'text-destructive' : 'text-cyan-400'}`}
+          tabIndex={!session && !available ? 0 : undefined}
+          aria-label={!session && !available ? label : undefined}
         >
-          {status}
-        </span>
-      )}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span
-            tabIndex={!session && !available ? 0 : undefined}
-            aria-label={!session && !available ? label : undefined}
+          <Button
+            variant="ghost"
+            size="icon"
+            className={`h-6 w-6 ${session ? 'text-cyan-400 bg-cyan-400/10' : ''}`}
+            aria-label={label}
+            aria-pressed={!!session}
+            disabled={saving || (!session && !available)}
+            onKeyDown={e => {
+              if (
+                e.key === 'Enter' &&
+                (e.repeat ||
+                  e.nativeEvent.isComposing ||
+                  e.ctrlKey ||
+                  e.metaKey ||
+                  e.altKey ||
+                  e.shiftKey)
+              )
+                e.preventDefault()
+            }}
+            onClick={() => {
+              void activateTimelineRetag()
+            }}
           >
-            <Button
-              variant="ghost"
-              size="icon"
-              className={`h-6 w-6 ${session ? 'text-cyan-400 bg-cyan-400/10' : ''}`}
-              aria-label={label}
-              aria-pressed={!!session}
-              disabled={saving || (!session && !available)}
-              onKeyDown={e => {
-                if (
-                  e.key === 'Enter' &&
-                  (e.repeat ||
-                    e.nativeEvent.isComposing ||
-                    e.ctrlKey ||
-                    e.metaKey ||
-                    e.altKey ||
-                    e.shiftKey)
-                )
-                  e.preventDefault()
-              }}
-              onClick={() => {
-                void activateTimelineRetag()
-              }}
-            >
-              {saving ? (
-                <LoaderCircle className="h-3 w-3 animate-spin motion-reduce:animate-none" />
-              ) : (
-                <ArrowLeftRight className="h-3 w-3" />
-              )}
-            </Button>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent>{label}</TooltipContent>
-      </Tooltip>
-    </>
+            {saving ? (
+              <LoaderCircle className="h-3 w-3 animate-spin motion-reduce:animate-none" />
+            ) : (
+              <ArrowLeftRight className="h-3 w-3" />
+            )}
+          </Button>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   )
 }

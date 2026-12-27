@@ -612,7 +612,6 @@
   "timeline.filter.outOfRange": "フレームは 0 から {{last}} の範囲で指定してください",
   "timeline.filter.filtered": "絞り込み中：",
   "timeline.filter.remove": "{{name}} を外す",
-  "timeline.filter.clearAll": "すべて解除",
   "timeline.filter.clear": "絞り込みを解除",
   "timeline.filter.noMatch": "絞り込みに一致するアノテーションはありません",
   "matrix.open": "マトリックスを開く",
