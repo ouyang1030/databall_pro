@@ -1153,6 +1153,8 @@
   "analysis.metrics.continuousOnly": "只适用于连续的比赛时间，不能按标注筛选",
   "analysis.metrics.minutes": "{{n}} 分钟",
   "analysis.metrics.tooShort": "没有连续追踪到 {{n}} 分钟",
+  "analysis.metrics.unit.metres": "绝对距离 (m)",
+  "analysis.metrics.unit.shares": "相对占比 (%)",
   "analysis.reliability.categories": "类别",
   "analysis.dataQuality.warning.ballMissing": "活球帧中有 {{value}}% 缺少球位置（阈值：1%）。",
   "analysis.dataQuality.warning.ballGap": "最长活球跟踪间隙：{{value}} 秒（阈值：≥1 秒）。",

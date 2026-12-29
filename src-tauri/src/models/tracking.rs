@@ -175,6 +175,28 @@ pub struct Passage {
     pub fast_metres: f64,
 }
 
+/// A player's distance in the speed zones over one period, or over the part of
+/// it that was asked for.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ZoneStretch {
+    pub period: i32,
+    /// From the period's first frame.
+    pub start_ms: f64,
+    pub length_ms: f64,
+    /// Ten seconds each. The last one may be shorter.
+    pub parts: Vec<ZonePart>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ZonePart {
+    /// In each zone, slowest first.
+    pub metres: [f64; 5],
+    /// The time in which the player's movement is known.
+    pub tracked_ms: f64,
+}
+
 /// A team's distance in one minute of one period.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

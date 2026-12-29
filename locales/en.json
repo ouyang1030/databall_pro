@@ -1153,6 +1153,8 @@
   "analysis.metrics.continuousOnly": "Only for continuous match time, not for annotations",
   "analysis.metrics.minutes": "{{n}} min",
   "analysis.metrics.tooShort": "Not tracked for {{n}} min without a break",
+  "analysis.metrics.unit.metres": "Absolute distance (m)",
+  "analysis.metrics.unit.shares": "Relative share (%)",
   "analysis.reliability.categories": "Categories",
   "analysis.dataQuality.warning.ballMissing": "Ball positions missing in {{value}}% of live frames (threshold: 1%).",
   "analysis.dataQuality.warning.ballGap": "Longest live-ball tracking gap: {{value}} s (threshold: ≥1 s).",

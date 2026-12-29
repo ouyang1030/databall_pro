@@ -18,6 +18,7 @@ import type {
   PlayerPassages,
   PlayerPhysicalMetrics,
   TeamSide,
+  ZoneStretch,
 } from '@/lib/bindings'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
@@ -28,7 +29,10 @@ import { PhysicalMetricsDialog } from './PhysicalMetricsDialog'
 
 vi.mock('@/lib/tauri-bindings', () => import('@/lib/bindings'))
 // jsdom lays nothing out for a chart to fill.
-vi.mock('recharts', () => {
+vi.mock('recharts', async () => {
+  const { createContext, useContext } = await import('react')
+  type Row = Record<string, unknown>
+  const Data = createContext<Row[]>([])
   const Nothing = () => null
   const chart = (name: string) =>
     function Chart({ children }: { children: React.ReactNode }) {
@@ -36,15 +40,71 @@ vi.mock('recharts', () => {
     }
   return {
     ResponsiveContainer: chart('container'),
-    BarChart: chart('bar-chart'),
-    AreaChart: chart('area-chart'),
+    BarChart: ({
+      data,
+      onClick,
+      children,
+    }: {
+      data: Row[]
+      onClick: (state: { activeLabel: unknown }) => void
+      children: React.ReactNode
+    }) => (
+      <div data-testid="bar-chart">
+        <Data value={data}>{children}</Data>
+        {data.map(({ key }) => (
+          <i
+            key={String(key)}
+            title={`Column ${String(key)}`}
+            onClick={() => onClick({ activeLabel: key })}
+          />
+        ))}
+      </div>
+    ),
+    AreaChart: ({
+      data,
+      children,
+    }: {
+      data: Row[]
+      children: React.ReactNode
+    }) => (
+      <div data-testid="area-chart">
+        <Data value={data}>{children}</Data>
+      </div>
+    ),
     Bar: ({ name }: { name: string }) => <p>{name}</p>,
-    Area: Nothing,
+    Area: ({ dataKey }: { dataKey: string }) => (
+      <i data-testid="area">{dataKey}</i>
+    ),
+    ReferenceArea: ({ x1 }: { x1: string }) => <i data-testid="mark">{x1}</i>,
     ReferenceLine: Nothing,
-    XAxis: Nothing,
-    YAxis: Nothing,
+    XAxis: ({ tick }: { tick: unknown }) => {
+      const data = useContext(Data)
+      return typeof tick === 'function' ? (
+        <svg>
+          {data.map(({ key }) => (
+            <g key={String(key)}>
+              {tick({ x: 0, y: 0, payload: { value: key } })}
+            </g>
+          ))}
+        </svg>
+      ) : null
+    },
+    YAxis: ({ unit }: { unit: string }) => <i data-testid="unit">{unit}</i>,
     CartesianGrid: Nothing,
-    Tooltip: Nothing,
+    // The first point of a player's areas.
+    Tooltip: ({
+      content,
+    }: {
+      content?: (props: {
+        active: boolean
+        payload: { payload: Row }[]
+      }) => React.ReactNode
+    }) => {
+      const payload = useContext(Data)[0]
+      return payload?.metres
+        ? content?.({ active: true, payload: [{ payload }] })
+        : null
+    },
     Legend: ({ wrapperStyle }: { wrapperStyle?: React.CSSProperties }) => (
       <div data-testid="legend" style={wrapperStyle} />
     ),
@@ -552,6 +612,178 @@ describe('the most demanding passages', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Passages unavailable'
     )
+  })
+})
+
+describe('the speed zones of one player', () => {
+  /** Metres in each ten seconds: walking 10, jogging 20, sprinting 2. */
+  const stretch = (minutes: number): ZoneStretch => ({
+    period: 1,
+    startMs: 0,
+    lengthMs: minutes * 60000,
+    parts: Array.from({ length: minutes * 6 }, () => ({
+      metres: [10, 20, 0, 0, 2],
+      trackedMs: 10000,
+    })),
+  })
+  const load = (minutes = 45) =>
+    vi.spyOn(commands, 'computeZoneTimeline').mockResolvedValue({
+      status: 'ok',
+      data: [stretch(minutes)],
+    })
+  const show = async () => {
+    const user = open()
+    await user.click(screen.getByRole('radio', { name: 'Speed zones' }))
+    await screen.findByTestId('bar-chart')
+    return user
+  }
+  const ana = () => screen.getByRole('button', { name: 'Ana' })
+  const areas = () => screen.queryByRole('region')
+
+  it('open from the column, change with the player and close again', async () => {
+    const loaded = load()
+    const user = await show()
+    expect(loaded).not.toHaveBeenCalled()
+    expect(areas()).toBeNull()
+    await user.click(screen.getByTitle('Column 20 1'))
+    await screen.findByTestId('area-chart')
+    expect(areas()).toHaveAccessibleName('Ana')
+    expect(ana()).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('mark')).toHaveTextContent('20 1')
+    expect(loaded.mock.calls).toEqual([[mockProject.id, '1', '20', null]])
+
+    await user.click(screen.getByRole('button', { name: 'Eve' }))
+    await screen.findByTestId('area-chart')
+    expect(areas()).toHaveAccessibleName('Eve')
+    expect(ana()).toHaveAttribute('aria-pressed', 'false')
+    await user.click(screen.getByTitle('Column 10 2'))
+    expect(areas()).toBeNull()
+  })
+
+  it('open from the name by keyboard', async () => {
+    load()
+    const user = await show()
+    ana().focus()
+    await user.keyboard('{Enter}')
+    await screen.findByTestId('area-chart')
+    await user.keyboard(' ')
+    expect(areas()).toBeNull()
+  })
+
+  it('differ in the vertical axis only, and always read in both units', async () => {
+    const loaded = load()
+    const user = await show()
+    await user.click(ana())
+    await screen.findByTestId('area-chart')
+    const drawn = () => screen.getAllByTestId('area').map(of => of.textContent)
+    const unit = () => within(areas()!).getByTestId('unit').textContent
+    const reading = () =>
+      within(areas()!)
+        .getAllByRole('row')
+        .map(line => [...line.children].map(cell => cell.textContent))
+    const numbers = [
+      ['Total', '960 m'],
+      ['Walk', '300 m', '31.3%'],
+      ['Jog', '600 m', '62.5%'],
+      ['Run', '0 m', '0.0%'],
+      ['HSR', '0 m', '0.0%'],
+      ['Sprint', '60 m', '6.3%'],
+    ]
+    expect(drawn()).toEqual([0, 1, 2, 3, 4].map(i => `metres[${i}]`))
+    expect(unit()).toBe(' m')
+    expect(screen.getByText('00:00 – 05:00')).toBeInTheDocument()
+    expect(reading()).toEqual(numbers)
+
+    await user.click(screen.getByRole('radio', { name: 'Relative share (%)' }))
+    expect(drawn()).toEqual([0, 1, 2, 3, 4].map(i => `shares[${i}]`))
+    expect(unit()).toBe('%')
+    expect(reading()).toEqual(numbers)
+    expect(loaded).toHaveBeenCalledTimes(1)
+    // The next player is seen in the same unit.
+    await user.click(screen.getByRole('button', { name: 'Eve' }))
+    await screen.findByTestId('area-chart')
+    expect(unit()).toBe('%')
+  })
+
+  it('stay for another time, and close with the player', async () => {
+    const loaded = load()
+    const user = await show()
+    await user.click(ana())
+    await screen.findByTestId('area-chart')
+    setFilter({ time: 'sh' })
+    await screen.findByTestId('area-chart')
+    expect(areas()).toHaveAccessibleName('Ana')
+    expect(loaded).toHaveBeenLastCalledWith(mockProject.id, '1', '20', [
+      3600000,
+      expect.any(Number),
+    ])
+    setFilter({ team: 'away' })
+    await screen.findByTestId('bar-chart')
+    expect(areas()).toBeNull()
+    setFilter({})
+    await screen.findByRole('button', { name: 'Ana' })
+    expect(areas()).toBeNull()
+  })
+
+  it('drop an answer about another player', async () => {
+    let answer!: (value: { status: 'ok'; data: ZoneStretch[] }) => void
+    load().mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    )
+    const user = await show()
+    await user.click(ana())
+    expect(screen.getByText('Computing metrics...')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Eve' }))
+    await screen.findByTestId('area-chart')
+    await act(async () => answer({ status: 'ok', data: [] }))
+    expect(areas()).toHaveAccessibleName('Eve')
+    expect(screen.getByTestId('area-chart')).toBeInTheDocument()
+  })
+
+  it('say why there are none', async () => {
+    const loaded = load(4)
+    const user = await show()
+    await user.click(ana())
+    expect(
+      await screen.findByText('Not tracked for 5 min without a break')
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('area-chart')).toBeNull()
+
+    loaded.mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'Zones unavailable' },
+    })
+    await user.click(screen.getByRole('button', { name: 'Eve' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Zones unavailable'
+    )
+    expect(
+      screen.queryByRole('radio', { name: 'Relative share (%)' })
+    ).toBeNull()
+  })
+
+  it('need continuous time, and say so', async () => {
+    const loaded = load()
+    useAnnotationStore.setState({
+      annotations: [
+        { ...mockAnnotation, category: 'Build up', startFrame: 1, endFrame: 9 },
+      ],
+    })
+    const user = await show()
+    await user.click(ana())
+    await screen.findByTestId('area-chart')
+    setFilter({ codes: [{ source: null, path: ['Build up'] }] })
+    await user.click(
+      screen.getByRole('checkbox', { name: 'Matching annotations only' })
+    )
+    expect(
+      await screen.findByText(
+        'Only for continuous match time, not for annotations'
+      )
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('bar-chart')).toBeInTheDocument()
+    expect(screen.queryByTestId('area-chart')).toBeNull()
+    expect(loaded).toHaveBeenCalledTimes(1)
   })
 })
 

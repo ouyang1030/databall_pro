@@ -1153,6 +1153,8 @@
   "analysis.metrics.continuousOnly": "Solo para tiempo de juego continuo, no para anotaciones",
   "analysis.metrics.minutes": "{{n}} min",
   "analysis.metrics.tooShort": "Sin {{n}} min seguidos de seguimiento",
+  "analysis.metrics.unit.metres": "Distancia absoluta (m)",
+  "analysis.metrics.unit.shares": "Proporción relativa (%)",
   "analysis.reliability.categories": "Categorías",
   "analysis.dataQuality.warning.ballMissing": "Falta la posición del balón en {{value}}% de los fotogramas en juego (umbral: 1%).",
   "analysis.dataQuality.warning.ballGap": "Mayor interrupción del seguimiento del balón en juego: {{value}} s (umbral: ≥1 s).",

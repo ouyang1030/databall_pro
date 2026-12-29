@@ -374,6 +374,14 @@ async computePeakPassages(projectId: string, timeRange: [number, number] | null)
     else return { status: "error", error: e  as any };
 }
 },
+async computeZoneTimeline(projectId: string, playerId: string, teamId: string, timeRange: [number, number] | null) : Promise<Result<ZoneStretch[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("compute_zone_timeline", { projectId, playerId, teamId, timeRange }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async computeTeamDistanceTimeline(projectId: string) : Promise<Result<TeamDistanceTimeSeries[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("compute_team_distance_timeline", { projectId }) };
@@ -1769,6 +1777,28 @@ export type VerifyReport = { total: number; inside: number; passed: boolean }
  * Seconds of the source video.
  */
 export type VideoRange = { startS: number; endS: number }
+export type ZonePart = { 
+/**
+ * In each zone, slowest first.
+ */
+metres: [number, number, number, number, number]; 
+/**
+ * The time in which the player's movement is known.
+ */
+trackedMs: number }
+/**
+ * A player's distance in the speed zones over one period, or over the part of
+ * it that was asked for.
+ */
+export type ZoneStretch = { period: number; 
+/**
+ * From the period's first frame.
+ */
+startMs: number; lengthMs: number; 
+/**
+ * Ten seconds each. The last one may be shorter.
+ */
+parts: ZonePart[] }
 
 /** tauri-specta globals **/
 

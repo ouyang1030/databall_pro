@@ -1153,6 +1153,8 @@
   "analysis.metrics.continuousOnly": "連続した試合時間のみ対象で、アノテーションでは使えません",
   "analysis.metrics.minutes": "{{n}}分",
   "analysis.metrics.tooShort": "{{n}}分間の連続したトラッキングなし",
+  "analysis.metrics.unit.metres": "絶対距離 (m)",
+  "analysis.metrics.unit.shares": "相対割合 (%)",
   "analysis.reliability.categories": "カテゴリ",
   "analysis.dataQuality.warning.ballMissing": "インプレー中のフレームの {{value}}% でボール位置が欠落（閾値：1%）。",
   "analysis.dataQuality.warning.ballGap": "インプレー中のボール追跡の最大欠落：{{value}} 秒（閾値：1秒以上）。",

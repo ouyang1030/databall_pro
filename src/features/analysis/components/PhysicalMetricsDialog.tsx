@@ -2,16 +2,6 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Activity, AlertCircle, Loader2 } from 'lucide-react'
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from 'recharts'
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
 import type { PlayerPhysicalMetrics } from '@/lib/bindings'
@@ -27,6 +17,7 @@ import {
   usePassages,
   usePhysicalMetrics,
   useTeamDistances,
+  useZoneTimeline,
 } from '../hooks/usePhysicalMetrics'
 import {
   NOT_COMPARED,
@@ -43,6 +34,7 @@ import {
 import { passageOf, type PassageKey } from '../utils/passages'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
 import { sortRows, type Sort } from '../utils/sortRows'
+import { ZONES } from '../utils/speedZones'
 import {
   MetricsTable,
   type PlayerKey,
@@ -52,15 +44,8 @@ import { PassageTable } from './PassageTable'
 import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
 import { PlayerBar } from './PlayerComparison'
 import { TeamDistances } from './TeamDistances'
-
-/** The five speed zones, slowest first: the columns and the stacked bars. */
-const ZONES = [
-  { key: 'walk', field: 'walkDistanceKm', color: '#71717A' },
-  { key: 'jog', field: 'jogDistanceKm', color: '#22C55E' },
-  { key: 'run', field: 'runDistanceKm', color: '#EAB308' },
-  { key: 'hsr', field: 'hsrDistanceKm', color: '#F97316' },
-  { key: 'sprint', field: 'sprintDistanceKm', color: '#EF4444' },
-] as const
+import { ZoneDistances } from './ZoneDistances'
+import { ZoneTimeline, type ZoneUnit } from './ZoneTimeline'
 
 type MetricKey =
   | 'totalDistanceKm'
@@ -249,6 +234,8 @@ function Metrics({
   const [passageSort, setPassageSort] = useState<
     Sort<PassageKey | 'player' | 'team'>
   >({ key: 'distance 1', isAscending: false })
+  const [runner, setRunner] = useState<PlayerKey>()
+  const [zoneUnit, setZoneUnit] = useState<ZoneUnit>('metres')
   const scrollRef = useRef(0)
   const passageScrollRef = useRef(0)
 
@@ -279,13 +266,23 @@ function Metrics({
     i18n.resolvedLanguage
   )
   const passageRows = sortRows(
-    inTeam(passages?.players),
+    inTeam(passages?.rows),
     passageSort,
     (m, key) =>
       key === 'player' || key === 'team'
         ? labelOf(m, key)
         : (passageOf(m, key)?.rate ?? null),
     i18n.resolvedLanguage
+  )
+
+  // Whoever is no longer among the bars is not looked at any more.
+  const chosen = rows.find(
+    m => m.playerId === runner?.playerId && m.teamId === runner.teamId
+  )
+  if (runner && answer && !answer.error && !chosen) setRunner(undefined)
+  const zones = useZoneTimeline(
+    scope,
+    !player && view === 'zones' && !scope.live.annotated ? chosen : undefined
   )
 
   const wholeOnly = isWhole ? undefined : t('analysis.metrics.wholeOnly')
@@ -343,7 +340,29 @@ function Metrics({
     if (answer.error) return failed(answer.error)
     if (rows.length === 0) return empty(t('analysis.scope.empty'))
     return view === 'zones' ? (
-      <ZoneDistances rows={rows} />
+      <div className="grid min-w-0 gap-4">
+        <ZoneDistances
+          rows={rows}
+          chosen={chosen}
+          onChoose={m => setRunner(m === chosen ? undefined : m)}
+        />
+        {chosen && (
+          <ZoneTimeline
+            // Another player is no change of the same shape.
+            key={`${chosen.teamId} ${chosen.playerId}`}
+            name={labelOf(chosen, 'player')}
+            unit={zoneUnit}
+            onUnit={setZoneUnit}
+            stretches={zones?.rows}
+          >
+            {continuousOnly
+              ? empty(continuousOnly)
+              : !zones
+                ? waiting
+                : zones.error && failed(zones.error)}
+          </ZoneTimeline>
+        )}
+      </div>
     ) : (
       <PlayerTable
         rows={rows}
@@ -452,71 +471,5 @@ function PlayerTable(list: PlayerListProps<PlayerPhysicalMetrics, MetricKey>) {
           : m[key].toFixed(2)
       }
     />
-  )
-}
-
-const AXIS = { fill: 'var(--muted-foreground)', fontSize: 11 }
-const TOOLTIP = {
-  contentStyle: {
-    backgroundColor: 'var(--popover)',
-    color: 'var(--popover-foreground)',
-    border: '1px solid var(--border)',
-    borderRadius: '6px',
-    fontSize: 12,
-  },
-  labelStyle: { color: 'var(--popover-foreground)' },
-}
-
-/** Each player's distance by zone, in the order of the table. */
-function ZoneDistances({ rows }: { rows: PlayerPhysicalMetrics[] }) {
-  const { t } = useTranslation()
-  const analysis = useTrackingStore(state => state.providerAnalysis)
-  return (
-    <div dir="ltr">
-      <ResponsiveContainer width="100%" height={400}>
-        <BarChart
-          data={rows.map(m => ({
-            name: providerPlayerLabel(analysis, m.playerId),
-            ...Object.fromEntries(
-              ZONES.map(({ key, field }) => [key, Number(m[field].toFixed(3))])
-            ),
-          }))}
-          margin={{ top: 5, right: 10, left: 10, bottom: 5 }}
-        >
-          <CartesianGrid
-            vertical={false}
-            strokeDasharray="3 3"
-            stroke="var(--divider-strong)"
-          />
-          <XAxis
-            dataKey="name"
-            tick={{ ...AXIS, textAnchor: 'end' }}
-            interval={0}
-            angle={-45}
-            tickMargin={8}
-            height={90}
-          />
-          <YAxis tick={AXIS} unit=" km" width={56} />
-          <Tooltip {...TOOLTIP} />
-          <Legend
-            verticalAlign="top"
-            wrapperStyle={{ fontSize: 11, paddingBottom: 16 }}
-            // From slow to fast, not by name.
-            itemSorter={null}
-          />
-          {ZONES.map(({ key, color }) => (
-            <Bar
-              key={key}
-              dataKey={key}
-              name={`${t(`analysis.metrics.table.${key}`)} ${t(`analysis.metrics.zones.${key}`)}`}
-              stackId="distance"
-              fill={color}
-              unit=" km"
-              isAnimationActive={false}
-            />
-          ))}
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
   )
 }

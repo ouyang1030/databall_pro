@@ -90,7 +90,7 @@ Ballbesitz, bei Schüssen aus der Angriffsrichtung.
 | Ansicht                    | Inhalt                                                                                                         |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | **Spieler**                | Distanz gesamt und je Zone, höchste und mittlere Geschwindigkeit. Ein Klick auf die Kopfzeile sortiert         |
-| **Geschwindigkeitszonen**  | Die Zonen als Diagramm                                                                                         |
+| **Geschwindigkeitszonen**  | Die Zonen als Diagramm. Ein Klick auf einen Balken zeigt den Spieler im Spielverlauf                           |
 | **Intensivste Abschnitte** | Die intensivsten 1, 3, 5 und 10 Minuten jedes Spielers. Nicht für Annotationen, da durchgehende Zeit nötig ist |
 | **Distanzdifferenz**       | Welches Team mehr lief, über das Spiel und alle 5 Minuten. Nur für beide Teams und das ganze Spiel             |
 
@@ -99,6 +99,24 @@ Die Zonen sind Gehen (0–7 km/h), Joggen (7–14), Laufen (14–20), HSR, also 
 werden; eine korrigierte Position zählt also nicht als Sprint. Halbzeitpause und Zeit
 außerhalb des Spiels zählen nicht, wo der Anbieter sie kennzeichnet, und Lücken in den Daten
 ergeben keine Distanz.
+
+### Geschwindigkeitszonen im Spielverlauf
+
+Klicke unter **Geschwindigkeitszonen** auf den Balken oder Namen eines Spielers. Jeder Punkt im
+Diagramm darunter steht für fünf Minuten am Stück, alle 10 Sekunden einer, und die Zonen sind
+von langsam nach schnell gestapelt. Zeige darauf, um die fünf Minuten abzulesen. Ein weiterer
+Klick auf den Balken schließt es.
+
+- **Absolute Distanz (m)** zeigt, wann der Spieler mehr oder weniger lief: Der Umriss ist die
+  Distanz in diesen fünf Minuten.
+- **Relativer Anteil (%)** zeigt, woraus sie bestand. Der Umriss liegt immer bei 100 %, ein
+  Rückgang der Distanz ist also nur in Metern zu sehen.
+- Jede Halbzeit beginnt und endet mit 2,5 Minuten ohne Punkt, ebenso die Zeit eines
+  Einwechselspielers. Eine gestrichelte Linie markiert die Halbzeitpause. Eine CSV nennt keine
+  Halbzeiten und hat daher keine Linie.
+- Der Spieler muss mindestens 95 % der fünf Minuten erfasst sein, sonst hat das Diagramm eine
+  Lücke.
+- Nicht für Annotationen, da durchgehende Zeit nötig ist.
 
 ### Intensivste Abschnitte
 

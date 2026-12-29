@@ -19,6 +19,7 @@ mod provider_sync;
 mod qc; // Extension impls on DuckDb for the post-import data-quality report.
 pub mod sqlite;
 mod tracking; // Extension impls on DuckDb for AI tracking persistence.
+mod zones; // Extension impls on DuckDb for the speed zones over match time.
 
 pub use duckdb::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb, DuckDbWriteLease};
 pub use frames::BallStatusSample;

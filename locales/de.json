@@ -1153,6 +1153,8 @@
   "analysis.metrics.continuousOnly": "Nur für durchgehende Spielzeit, nicht für Annotationen",
   "analysis.metrics.minutes": "{{n}} min",
   "analysis.metrics.tooShort": "Keine {{n}} min am Stück getrackt",
+  "analysis.metrics.unit.metres": "Absolute Distanz (m)",
+  "analysis.metrics.unit.shares": "Relativer Anteil (%)",
   "analysis.reliability.categories": "Kategorien",
   "analysis.dataQuality.warning.ballMissing": "Ballposition fehlt in {{value}}% der Live-Frames (Schwelle: 1%).",
   "analysis.dataQuality.warning.ballGap": "Längste Ball-Tracking-Lücke im Spiel: {{value}} s (Schwelle: ≥1 s).",

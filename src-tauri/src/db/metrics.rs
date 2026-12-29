@@ -67,6 +67,14 @@ use crate::error::{AppError, AppResult};
 /// Above this a step is high-speed running or sprinting (20 km/h).
 pub(super) const FAST_MS: f64 = 5.556;
 
+/// The top speed of each zone but the last, which has none (m/s):
+///   Walk:   0 - 7 km/h
+///   Jog:    7 - 14
+///   Run:    14 - 20
+///   HSR:    20 - 25
+///   Sprint: > 25
+pub(super) const ZONE_LIMITS: [f64; 4] = [1.944, 3.889, FAST_MS, 6.944];
+
 // All adapters assign consecutive internal frame IDs. Keep invalid rows until
 // after LAG so a missing player, period change or fill breaks both sides.
 pub(super) const MOTION: &str = r#"
@@ -139,13 +147,7 @@ impl DuckDb {
                 "SELECT *, dt_ms AS elapsed FROM held".to_owned()
             };
 
-            // Speed zone thresholds (m/s, converted from km/h):
-            //   Walk:   0 - 1.944 m/s  (0 - 7 km/h)
-            //   Jog:    1.944 - 3.889  (7 - 14 km/h)
-            //   Run:    3.889 - 5.556  (14 - 20 km/h)
-            //   HSR:    5.556 - 6.944  (20 - 25 km/h)
-            //   Sprint: > 6.944        (> 25 km/h)
-            //
+            let [walk, jog, run, hsr] = ZONE_LIMITS;
             // `held` looks half a second back from every sample. The step into its
             // first sample lies outside, and a stretch is whole when one more
             // step would not have fitted.
@@ -169,12 +171,12 @@ impl DuckDb {
                     player_id,
                     COALESCE(team_id, 'Unknown') AS team_id,
                     COALESCE(SUM(dist_m) / 1000.0, 0) AS total_distance_km,
-                    -- 5 speed zones (km/h thresholds converted to m/s)
-                    COALESCE(SUM(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= 1.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS walk_distance_km,
-                    COALESCE(SUM(CASE WHEN speed_ms > 1.944 AND speed_ms <= 3.889 THEN dist_m ELSE 0 END) / 1000.0, 0) AS jog_distance_km,
-                    COALESCE(SUM(CASE WHEN speed_ms > 3.889 AND speed_ms <= 5.556 THEN dist_m ELSE 0 END) / 1000.0, 0) AS run_distance_km,
-                    COALESCE(SUM(CASE WHEN speed_ms > 5.556 AND speed_ms <= 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
-                    COALESCE(SUM(CASE WHEN speed_ms > 6.944 THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
+                    -- 5 speed zones
+                    COALESCE(SUM(CASE WHEN speed_ms IS NOT NULL AND speed_ms <= {walk} THEN dist_m ELSE 0 END) / 1000.0, 0) AS walk_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > {walk} AND speed_ms <= {jog} THEN dist_m ELSE 0 END) / 1000.0, 0) AS jog_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > {jog} AND speed_ms <= {run} THEN dist_m ELSE 0 END) / 1000.0, 0) AS run_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > {run} AND speed_ms <= {hsr} THEN dist_m ELSE 0 END) / 1000.0, 0) AS hsr_distance_km,
+                    COALESCE(SUM(CASE WHEN speed_ms > {hsr} THEN dist_m ELSE 0 END) / 1000.0, 0) AS sprint_distance_km,
                     COALESCE(MAX(held_ms), 0) AS max_speed,
                     COALESCE(SUM(dist_m) * 1000 / NULLIF(SUM(elapsed) FILTER (WHERE speed_ms IS NOT NULL), 0), 0) AS avg_speed
                 FROM with_speed

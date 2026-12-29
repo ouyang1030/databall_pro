@@ -87,7 +87,7 @@ shots from the attacking direction.
 | View                        | Shows                                                                                                  |
 | --------------------------- | ------------------------------------------------------------------------------------------------------ |
 | **Players**                 | Distance in total and per speed zone, top and average speed. Click a header to sort                    |
-| **Speed zones**             | The zones as a chart                                                                                   |
+| **Speed zones**             | The zones as a chart. Click a bar to see that player over the match                                    |
 | **Most demanding passages** | The hardest 1, 3, 5 and 10 minutes of each player. Not for annotations, since it needs continuous time |
 | **Distance difference**     | Which team ran more, over the match and every 5 minutes. Needs both teams and the full match           |
 
@@ -96,6 +96,22 @@ and sprint (above 25). The top speed is the highest one held for half a second, 
 corrected position does not count as a sprint. Half-time and other time outside the
 match do not count where the provider marks them, and gaps in the data add no
 distance.
+
+### Speed zones over the match
+
+Click a player's bar or name under **Speed zones**. Every point of the chart below is
+five minutes in a row, one every 10 seconds, and the zones are stacked from slow to
+fast. Point at it to read the five minutes. Click the bar again to close it.
+
+- **Absolute distance (m)** shows when the player ran more or less: the outline is the
+  distance in those five minutes.
+- **Relative share (%)** shows how the running was made up. Its outline is always 100%,
+  so a fall in distance only shows in metres.
+- Each half begins and ends with 2.5 minutes without a point, and so does the time of a
+  substitute. A dashed line marks half-time. A CSV names no periods, so it has no line.
+- The player has to be tracked for at least 95% of the five minutes. Otherwise the chart
+  has a gap.
+- Not for annotations, since it needs continuous time.
 
 ### Most demanding passages
 

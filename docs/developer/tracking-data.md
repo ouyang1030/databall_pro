@@ -1023,6 +1023,15 @@ windows the latest counts, since the review then opens with the running itself.
 The windows slide in Rust because the SQL form took over 3 s a match, against
 about 0.5 s. The view queries one range only, so annotations cannot limit it.
 
+`db/zones.rs` gives one player's metres by speed zone in every ten seconds of each
+period, splitting steps at the marks, so all parts together equal the player's bar.
+`speedZones.ts` adds them up to five minutes, one window every ten seconds, drawn at
+its middle. Fixed five minutes would cut the peak of running above 20 km/h by about
+15% on average, and by up to 41% for one player. The rules for lost time are those of
+the passages. The zone limits are `ZONE_LIMITS` in `db/metrics.rs`, for both the bars
+and the areas. The axis of the shares has fixed ticks, since rounding makes their sum
+a little more than 100.
+
 `analyze_player` returns aggregates, review intervals and either action
 details or a 210 × 136 grid. Spatial comparison projects the clipped
 midpoint before assigning time to the five channels at y = ±9.16 and

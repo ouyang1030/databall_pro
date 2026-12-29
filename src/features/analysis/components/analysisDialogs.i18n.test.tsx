@@ -13,6 +13,7 @@ import { DescriptiveStatsDialog } from './DescriptiveStatsDialog'
 import { EventDistributionDialog } from './EventDistributionDialog'
 import { PhysicalMetricsDialog } from './PhysicalMetricsDialog'
 import { PlayerHeatmapDialog } from './PlayerHeatmapDialog'
+import { ZoneTimeline } from './ZoneTimeline'
 
 vi.mock('@/lib/tauri-bindings', () => import('@/lib/bindings'))
 
@@ -136,6 +137,24 @@ it.each(availableLanguages)(
     )
     expect(
       screen.getByText(i18n.t('analysis.metrics.continuousOnly'))
+    ).toBeVisible()
+    expectStrings()
+  }
+)
+
+it.each(availableLanguages)(
+  'has every string of the speed zones over time in %s',
+  async language => {
+    await i18n.changeLanguage(language)
+    render(
+      <ZoneTimeline name="Ana" unit="metres" onUnit={vi.fn()} stretches={[]} />
+    )
+    for (const key of ['unit.metres', 'unit.shares'])
+      expect(
+        screen.getByRole('radio', { name: i18n.t(`analysis.metrics.${key}`) })
+      ).toBeVisible()
+    expect(
+      screen.getByText(i18n.t('analysis.metrics.tooShort', { n: 5 }))
     ).toBeVisible()
     expectStrings()
   }

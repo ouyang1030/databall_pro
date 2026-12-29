@@ -4,7 +4,7 @@ use crate::error::AppResult;
 use crate::models::{
     PlayerPassages, PlayerPhysicalMetrics, ProviderAnalysisData, TeamDistanceTimeSeries,
     TrackedGoalkeepers, TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingQcReport,
-    TrackingWindow,
+    TrackingWindow, ZoneStretch,
 };
 use tauri::AppHandle;
 
@@ -251,6 +251,21 @@ pub async fn compute_peak_passages(
             start.elapsed()
         );
         Ok(players)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn compute_zone_timeline(
+    app: AppHandle,
+    project_id: String,
+    player_id: String,
+    team_id: String,
+    time_range: Option<(f64, f64)>,
+) -> AppResult<Vec<ZoneStretch>> {
+    blocking::with(app, move |db: &DuckDb| {
+        db.compute_zone_timeline(&project_id, &player_id, &team_id, time_range)
     })
     .await
 }

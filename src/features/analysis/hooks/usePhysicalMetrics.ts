@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { commands } from '@/lib/tauri-bindings'
 import type {
-  PlayerPassages,
   PlayerPhysicalMetrics,
   TeamDistanceTimeSeries,
   TeamSide,
@@ -79,18 +78,47 @@ export function usePhysicalMetrics(
   return answer?.key === key ? answer : undefined
 }
 
-/** Every player's most demanding passages in the chosen time of the match,
- *  loaded once they are wanted. Annotations do not limit them. */
-export function usePassages(
-  { project, live }: PlayerScopeState,
-  isWanted: boolean
+/** The rows that a question has, loaded once it is asked. */
+function useRows<T>(
+  project: string | null,
+  /** Null while nothing is wanted. */
+  key: string | null,
+  /** From outside of the component, so that only the key asks again. */
+  load: (project: string, key: string) => Promise<T[]>
 ) {
-  const clock = useDataClock()
   const [answer, setAnswer] = useState<{
     key: string
-    players: PlayerPassages[]
+    rows: T[]
     error?: string
   }>()
+  const isMissing = answer?.key !== key
+
+  useEffect(() => {
+    if (!project || key === null || !isMissing) return
+    let active = true
+    load(project, key)
+      .then(rows => {
+        if (active) setAnswer({ key, rows })
+      })
+      .catch((error: unknown) => {
+        if (active) setAnswer({ key, rows: [], error: messageOf(error) })
+      })
+    return () => {
+      active = false
+    }
+  }, [key, project, isMissing, load])
+
+  return isMissing ? undefined : answer
+}
+
+type Range = [number, number]
+
+/** The chosen time of the match in milliseconds, without the annotations: null
+ *  for all of it, undefined for none. */
+function continuousTime(
+  live: PlayerScopeState['live'],
+  clock: ReturnType<typeof useDataClock>
+): Range | null | undefined {
   const ranges = playerRanges(
     {
       ...live,
@@ -101,36 +129,67 @@ export function usePassages(
     [],
     clock
   )
-  const key = JSON.stringify(ranges)
-  const isMissing = isWanted && answer?.key !== key
+  const range = ranges?.[0]
+  return ranges === null ? null : range && [range[0] * 1000, range[1] * 1000]
+}
 
-  useEffect(() => {
-    if (!project || !isMissing) return
-    let active = true
-    const load = async () => {
-      const chosen = JSON.parse(key) as typeof ranges
-      if (chosen?.length === 0) return []
-      const range = chosen?.[0]
-      const result = await commands.computePeakPassages(
-        project,
-        range ? [range[0] * 1000, range[1] * 1000] : null
-      )
-      if (result.status === 'error') throw new Error(result.error.message)
-      return result.data
-    }
-    load()
-      .then(players => {
-        if (active) setAnswer({ key, players })
-      })
-      .catch((error: unknown) => {
-        if (active) setAnswer({ key, players: [], error: messageOf(error) })
-      })
-    return () => {
-      active = false
-    }
-  }, [key, project, isMissing])
+async function loadPassages(project: string, key: string) {
+  const { range } = JSON.parse(key) as { range?: Range | null }
+  if (range === undefined) return []
+  const result = await commands.computePeakPassages(project, range)
+  if (result.status === 'error') throw new Error(result.error.message)
+  return result.data
+}
 
-  return answer?.key === key ? answer : undefined
+/** Every player's most demanding passages in the chosen time of the match,
+ *  loaded once they are wanted. Annotations do not limit them. */
+export function usePassages(
+  { project, live }: PlayerScopeState,
+  isWanted: boolean
+) {
+  const range = continuousTime(live, useDataClock())
+  return useRows(
+    project,
+    isWanted ? JSON.stringify({ range }) : null,
+    loadPassages
+  )
+}
+
+async function loadZones(project: string, key: string) {
+  const { playerId, teamId, range } = JSON.parse(key) as {
+    playerId: string
+    teamId: string
+    range?: Range | null
+  }
+  if (range === undefined) return []
+  const result = await commands.computeZoneTimeline(
+    project,
+    playerId,
+    teamId,
+    range
+  )
+  if (result.status === 'error') throw new Error(result.error.message)
+  return result.data
+}
+
+/** One player's distance by speed zone over the chosen time of the match.
+ *  Annotations do not limit it. */
+export function useZoneTimeline(
+  { project, live }: PlayerScopeState,
+  player: Pick<PlayerPhysicalMetrics, 'playerId' | 'teamId'> | undefined
+) {
+  const range = continuousTime(live, useDataClock())
+  return useRows(
+    project,
+    player
+      ? JSON.stringify({
+          playerId: player.playerId,
+          teamId: player.teamId,
+          range,
+        })
+      : null,
+    loadZones
+  )
 }
 
 /** Each team's distance minute by minute, loaded once it is wanted. */
