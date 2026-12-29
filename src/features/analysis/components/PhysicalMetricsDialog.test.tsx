@@ -725,6 +725,30 @@ describe('the speed zones of one player', () => {
     expect(areas()).toBeNull()
   })
 
+  it('ask for whole milliseconds, so that no ten seconds are missing', async () => {
+    useTrackingStore.setState(({ providerAnalysis }) => ({
+      providerAnalysis: {
+        ...providerAnalysis!,
+        // 4725.64 * 1000 is less than 4725640.
+        periodStarts: [
+          [1, 0],
+          [2, 3825.64],
+        ],
+      },
+    }))
+    const loaded = load()
+    const user = await show()
+    setFilter({ time: '45-60' })
+    await user.click(await screen.findByRole('button', { name: 'Ana' }))
+    await screen.findByTestId('area-chart')
+    expect(loaded).toHaveBeenLastCalledWith(
+      mockProject.id,
+      '1',
+      '20',
+      [3825640, 4725640]
+    )
+  })
+
   it('drop an answer about another player', async () => {
     let answer!: (value: { status: 'ok'; data: ZoneStretch[] }) => void
     load().mockImplementationOnce(

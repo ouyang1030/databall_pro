@@ -130,7 +130,9 @@ function continuousTime(
     clock
   )
   const range = ranges?.[0]
-  return ranges === null ? null : range && [range[0] * 1000, range[1] * 1000]
+  // Whole, as in the data: a rounding error would cost the last ten seconds.
+  const ms = (time: number) => Math.round(time * 1000)
+  return ranges === null ? null : range && [ms(range[0]), ms(range[1])]
 }
 
 async function loadPassages(project: string, key: string) {
