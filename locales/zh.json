@@ -1055,7 +1055,7 @@
   "timeline.retag.save": "保存更换",
   "timeline.retag.saving": "正在保存更换…",
   "timeline.retag.choose": "选择 Code Window 的标注按钮或按它的快捷键 · Esc 取消",
-  "timeline.retag.preview": "{{from}} → {{to}} · 未保存 · 再次点击更换图标或按 Enter 保存",
+  "timeline.retag.preview": "{{from}} → {{to}} · 再次点击更换图标或按 Enter 保存",
   "timeline.retag.saved": "已更换标注按钮",
   "timeline.retag.undo": "撤销",
   "timeline.retag.undoUnavailable": "此更换已无法从这里撤销",

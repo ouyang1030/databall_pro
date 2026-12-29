@@ -1055,7 +1055,7 @@
   "timeline.retag.save": "タグの変更を保存",
   "timeline.retag.saving": "タグの変更を保存中…",
   "timeline.retag.choose": "Code Window のタグまたはショートカットを選択 · Esc でキャンセル",
-  "timeline.retag.preview": "{{from}} → {{to}} · 未保存 · 変更アイコンを再度クリックするか Enter で保存",
+  "timeline.retag.preview": "{{from}} → {{to}} · 変更アイコンを再度クリックするか Enter で保存",
   "timeline.retag.saved": "タグを変更しました",
   "timeline.retag.undo": "元に戻す",
   "timeline.retag.undoUnavailable": "この変更はここから元に戻せません",

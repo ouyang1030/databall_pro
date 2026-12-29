@@ -1055,7 +1055,7 @@
   "timeline.retag.save": "Tag-Änderung speichern",
   "timeline.retag.saving": "Tag-Änderung wird gespeichert…",
   "timeline.retag.choose": "Tag oder Tastenkürzel im Code Window wählen · Esc bricht ab",
-  "timeline.retag.preview": "{{from}} → {{to}} · Ungespeichert · Zum Speichern erneut auf das Symbol klicken oder Enter drücken",
+  "timeline.retag.preview": "{{from}} → {{to}} · Zum Speichern erneut auf das Symbol klicken oder Enter drücken",
   "timeline.retag.saved": "Tag geändert",
   "timeline.retag.undo": "Rückgängig",
   "timeline.retag.undoUnavailable": "Diese Änderung kann hier nicht mehr rückgängig gemacht werden",

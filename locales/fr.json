@@ -1055,7 +1055,7 @@
   "timeline.retag.save": "Enregistrer le changement de tag",
   "timeline.retag.saving": "Enregistrement du tag…",
   "timeline.retag.choose": "Choisir un tag ou son raccourci dans Code Window · Échap annule",
-  "timeline.retag.preview": "{{from}} → {{to}} · Non enregistré · Cliquer à nouveau sur l’icône ou appuyer sur Entrée pour enregistrer",
+  "timeline.retag.preview": "{{from}} → {{to}} · Cliquer à nouveau sur l’icône ou appuyer sur Entrée pour enregistrer",
   "timeline.retag.saved": "Tag modifié",
   "timeline.retag.undo": "Annuler",
   "timeline.retag.undoUnavailable": "Cette modification ne peut plus être annulée ici",

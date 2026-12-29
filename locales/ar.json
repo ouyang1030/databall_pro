@@ -1055,7 +1055,7 @@
   "timeline.retag.save": "حفظ تغيير الوسم",
   "timeline.retag.saving": "جارٍ حفظ تغيير الوسم…",
   "timeline.retag.choose": "اختر وسمًا من Code Window أو استخدم اختصاره · Esc للإلغاء",
-  "timeline.retag.preview": "{{from}} → {{to}} · غير محفوظ · انقر على أيقونة التغيير مرة أخرى أو اضغط Enter للحفظ",
+  "timeline.retag.preview": "{{from}} → {{to}} · انقر على أيقونة التغيير مرة أخرى أو اضغط Enter للحفظ",
   "timeline.retag.saved": "تم تغيير الوسم",
   "timeline.retag.undo": "تراجع",
   "timeline.retag.undoUnavailable": "لم يعد بالإمكان التراجع عن هذا التغيير من هنا",

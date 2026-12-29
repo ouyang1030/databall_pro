@@ -1055,7 +1055,7 @@
   "timeline.retag.save": "Guardar cambio de tag",
   "timeline.retag.saving": "Guardando el cambio de tag…",
   "timeline.retag.choose": "Elige un tag o su atajo en Code Window · Esc cancela",
-  "timeline.retag.preview": "{{from}} → {{to}} · Sin guardar · Pulsa de nuevo el icono o Enter para guardar",
+  "timeline.retag.preview": "{{from}} → {{to}} · Pulsa de nuevo el icono o Enter para guardar",
   "timeline.retag.saved": "Tag cambiado",
   "timeline.retag.undo": "Deshacer",
   "timeline.retag.undoUnavailable": "Este cambio ya no se puede deshacer desde aquí",
