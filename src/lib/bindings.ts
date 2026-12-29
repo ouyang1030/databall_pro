@@ -366,6 +366,14 @@ async computePhysicalMetrics(projectId: string, timeRanges: ([number, number])[]
     else return { status: "error", error: e  as any };
 }
 },
+async computePeakPassages(projectId: string, timeRange: [number, number] | null) : Promise<Result<PlayerPassages[], AppError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("compute_peak_passages", { projectId, timeRange }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async computeTeamDistanceTimeline(projectId: string) : Promise<Result<TeamDistanceTimeSeries[], AppError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("compute_team_distance_timeline", { projectId }) };
@@ -1392,6 +1400,19 @@ export type PassOutcomes =
  * The file has none.
  */
 "missing"
+export type Passage = { startMs: number; metres: number; fastMetres: number }
+/**
+ * The hardest passages of one length; none where the player was tracked for less.
+ */
+export type PassageLength = { minutes: number; 
+/**
+ * With the most distance.
+ */
+distance: Passage | null; 
+/**
+ * With the most distance above 20 km/h.
+ */
+fast: Passage | null }
 /**
  * The bounds the frontend has to respect *before* it starts rendering.
  * 
@@ -1409,6 +1430,10 @@ export type PlayerAnalysisRequest = { playerId: string; scopes: (([number, numbe
  * the actions are looked for instead.
  */
 regions: Region[] | null; confirmCsv: boolean }
+/**
+ * A player's most demanding passages, one row for every length.
+ */
+export type PlayerPassages = { playerId: string; teamId: string; side: TeamSide | null; lengths: PassageLength[] }
 /**
  * Physical metrics computed per player from tracking data
  * Speed zones (km/h): Walk 0-7, Jog 7-14, Run 14-20, HSR 20-25, Sprint >25

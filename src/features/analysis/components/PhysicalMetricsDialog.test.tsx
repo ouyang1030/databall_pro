@@ -14,7 +14,11 @@ import {
   type TimelineFilter,
 } from '@/features/timeline/utils/timelineFilter'
 import { commands } from '@/lib/tauri-bindings'
-import type { PlayerPhysicalMetrics, TeamSide } from '@/lib/bindings'
+import type {
+  PlayerPassages,
+  PlayerPhysicalMetrics,
+  TeamSide,
+} from '@/lib/bindings'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -347,6 +351,206 @@ describe('the other pages', () => {
     await user.click(screen.getByRole('radio', { name: 'Distance difference' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Timeline unavailable'
+    )
+  })
+})
+
+describe('the most demanding passages', () => {
+  /** Metres of 1, 3, 5 and 10 minutes, and those run fast. */
+  const passages = (
+    player: Pick<PlayerPhysicalMetrics, 'playerId' | 'teamId' | 'side'>,
+    metres: (number | null)[],
+    fastMetres: number[]
+  ): PlayerPassages => ({
+    playerId: player.playerId,
+    teamId: player.teamId,
+    side: player.side,
+    lengths: [1, 3, 5, 10].map((minutes, i) => {
+      const own = metres[i] ?? null
+      const passage = (startMs: number) =>
+        own === null
+          ? null
+          : { startMs, metres: own, fastMetres: fastMetres[i] ?? 0 }
+      return { minutes, distance: passage(61000), fast: passage(601000) }
+    }),
+  })
+  const load = () =>
+    vi.spyOn(commands, 'computePeakPassages').mockResolvedValue({
+      status: 'ok',
+      data: [
+        passages(players[0], [200, 480, 750, 1400], [60, 90, 120, 180]),
+        passages(players[1], [210, 450, null, null], [0, 0]),
+      ],
+    })
+  const show = async () => {
+    const user = open()
+    await user.click(
+      screen.getByRole('radio', { name: 'Most demanding passages' })
+    )
+    return user
+  }
+
+  /** Whose passages are open, and of which measure. */
+  const reviewed = () =>
+    screen.queryByText('Ana', { selector: 'bdi' })?.parentElement?.textContent
+
+  it('are loaded when wanted, by the hardest minute, per minute', async () => {
+    const loaded = load()
+    const user = open()
+    await screen.findByRole('table')
+    expect(loaded).not.toHaveBeenCalled()
+    await user.click(
+      screen.getByRole('radio', { name: 'Most demanding passages' })
+    )
+    await screen.findByText('210.0')
+    expect(loaded.mock.calls).toEqual([[mockProject.id, null]])
+    const short = (n: number) => `— Not tracked for ${n} min without a break`
+    expect(table()).toEqual([
+      [
+        'Eve',
+        'Blues',
+        ...['210.0', '150.0', short(5), short(10)],
+        ...['0.0', '0.0', short(5), short(10)],
+      ],
+      [
+        'Ana',
+        'Reds',
+        ...['200.0', '160.0', '150.0', '140.0'],
+        ...['60.0', '30.0', '24.0', '18.0'],
+      ],
+    ])
+    expect(
+      screen.getAllByRole('columnheader').map(of => of.textContent)
+    ).toEqual(expect.arrayContaining(['Distance (m/min)', '1 min', '10 min']))
+  })
+
+  it('sort by a column, with those that have none last', async () => {
+    load()
+    const user = await show()
+    await screen.findByText('210.0')
+    const column = screen.getByTitle('Sort by Distance, 10 min')
+    await user.click(column)
+    expect(names()).toEqual(['Ana', 'Eve'])
+    await user.click(column)
+    expect(column.closest('th')).toHaveAttribute('aria-sort', 'ascending')
+    expect(names()).toEqual(['Ana', 'Eve'])
+    await user.click(screen.getByTitle('Sort by HSR + Sprint, 1 min'))
+    expect(names()).toEqual(['Ana', 'Eve'])
+    // The order stays when the view is left.
+    await user.click(screen.getByRole('radio', { name: 'Players' }))
+    await user.click(
+      screen.getByRole('radio', { name: 'Most demanding passages' })
+    )
+    expect(
+      screen.getByTitle('Sort by HSR + Sprint, 1 min').closest('th')
+    ).toHaveAttribute('aria-sort', 'descending')
+  })
+
+  it('open at their time of the video, beside those of other lengths', async () => {
+    load()
+    const user = await show()
+    await user.click(await screen.findByRole('button', { name: '160.0' }))
+    expect(reviewed()).toBe('Ana, Distance')
+    // The data's 1:01 is the video's 0:30, at twice its speed.
+    const moments = () =>
+      screen
+        .getAllByRole('button', { name: /HSR \+ Sprint \u2068\d/ })
+        // Without the marks that keep Arabic and Latin apart.
+        .map(of => of.textContent?.replace(/[\u2068\u2069]/g, ''))
+    expect(moments()).toEqual([
+      '0:30.0 1 min, 200.0 m, HSR + Sprint 60.0 m ',
+      '0:30.0 3 min, 480.0 m, HSR + Sprint 90.0 m ',
+      '0:30.0 5 min, 750.0 m, HSR + Sprint 120.0 m ',
+      '0:30.0 10 min, 1400.0 m, HSR + Sprint 180.0 m ',
+    ])
+    expect(screen.getByRole('button', { current: true })).toHaveTextContent(
+      '480.0 m'
+    )
+    // The list and the table show the same one.
+    await user.click(screen.getByText(/750\.0 m/))
+    expect(
+      screen.getAllByRole('button', { pressed: true }).map(of => of.textContent)
+    ).toEqual(['150.0'])
+
+    // Fast running has a time of its own.
+    await user.click(screen.getByRole('button', { name: '30.0' }))
+    expect(reviewed()).toBe('Ana, HSR + Sprint')
+    expect(moments()[1]).toMatch(/^5:00\.0 3 min/)
+    // Without any there is nothing to open.
+    for (const none of screen.getAllByRole('button', { name: '0.0' }))
+      expect(none).toBeDisabled()
+  })
+
+  it('show their time and distances without a video', async () => {
+    useProjectStore.setState({
+      currentProject: { ...mockProject, videoPath: '' },
+    })
+    useTrackingStore.setState({ driftRate: 0 })
+    load()
+    const user = await show()
+    await user.click(await screen.findByRole('button', { name: '200.0' }))
+    // On the data's clock, since there is no other.
+    expect(screen.getAllByText('1:01.0')).toHaveLength(4)
+    expect(document.querySelector('video')).toBeNull()
+  })
+
+  it('follow the team and the time, and close what was open', async () => {
+    const loaded = load()
+    const user = await show()
+    await user.click(await screen.findByRole('button', { name: '200.0' }))
+    setFilter({ team: 'home' })
+    expect(names()).toEqual(['Ana'])
+    expect(reviewed()).toBeUndefined()
+    expect(loaded).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByRole('button', { name: '200.0' }))
+    setFilter({ time: 'fh' })
+    await screen.findByRole('table')
+    expect(reviewed()).toBeUndefined()
+    expect(loaded).toHaveBeenLastCalledWith(mockProject.id, [0, 3600000])
+  })
+
+  it('drop an answer to an earlier question', async () => {
+    let answer!: (value: { status: 'ok'; data: PlayerPassages[] }) => void
+    load().mockImplementationOnce(
+      () => new Promise(resolve => (answer = resolve))
+    )
+    await show()
+    setFilter({ time: 'sh' })
+    await screen.findByText('210.0')
+    await act(async () =>
+      answer({ status: 'ok', data: [passages(players[0], [99], [])] })
+    )
+    expect(names()).toEqual(['Eve', 'Ana'])
+  })
+
+  it('need continuous time, and say so', async () => {
+    const loaded = load()
+    const user = await show()
+    await screen.findByText('210.0')
+    setFilter({ codes: [{ source: null, path: ['Build up'] }] })
+    const annotated = screen.getByRole('checkbox', {
+      name: 'Matching annotations only',
+    })
+    await user.click(annotated)
+    const reason = 'Only for continuous match time, not for annotations'
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(screen.queryByRole('table')).toBeNull()
+    await user.click(screen.getByRole('radio', { name: 'Speed zones' }))
+    const page = screen.getByRole('radio', { name: 'Most demanding passages' })
+    expect(page).toBeDisabled()
+    expect(page).toHaveAccessibleDescription(reason)
+    expect(loaded).toHaveBeenCalledTimes(1)
+  })
+
+  it('report that they failed', async () => {
+    load().mockResolvedValue({
+      status: 'error',
+      error: { type: 'Database', message: 'Passages unavailable' },
+    })
+    await show()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Passages unavailable'
     )
   })
 })

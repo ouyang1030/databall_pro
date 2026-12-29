@@ -84,17 +84,32 @@ shots from the attacking direction.
 
 ![Physical Metrics Players table showing total distance, speed-zone distances, and max and average speed](../../../assets/physical_metrics.png)
 
-| View                    | Shows                                                                                        |
-| ----------------------- | -------------------------------------------------------------------------------------------- |
-| **Players**             | Distance in total and per speed zone, top and average speed. Click a header to sort          |
-| **Speed zones**         | The zones as a chart                                                                         |
-| **Distance difference** | Which team ran more, over the match and every 5 minutes. Needs both teams and the full match |
+| View                        | Shows                                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------------------ |
+| **Players**                 | Distance in total and per speed zone, top and average speed. Click a header to sort                    |
+| **Speed zones**             | The zones as a chart                                                                                   |
+| **Most demanding passages** | The hardest 1, 3, 5 and 10 minutes of each player. Not for annotations, since it needs continuous time |
+| **Distance difference**     | Which team ran more, over the match and every 5 minutes. Needs both teams and the full match           |
 
 The zones are walk (0–7 km/h), jog (7–14), run (14–20), high-speed running (20–25)
 and sprint (above 25). The top speed is the highest one held for half a second, so a
 corrected position does not count as a sprint. Half-time and other time outside the
 match do not count where the provider marks them, and gaps in the data add no
 distance.
+
+### Most demanding passages
+
+The most distance, and the most distance above 20 km/h, that a player covered in any
+1, 3, 5 and 10 minutes in a row, in metres per minute. A passage can start at any
+moment, not only at a full minute. The two often peak at different times. Click a
+number to watch the passage.
+
+- The player has to be tracked for at least 95% of the passage. A dash means there is
+  no such stretch, for example for a late substitute.
+- No passage runs across half-time. A CSV names no periods: if half-time was cut out
+  of the file, a passage can join the two halves.
+- Peaks differ from match to match, above 20 km/h most of all. Do not take one match
+  as a training target, and do not compare providers.
 
 ### One player
 

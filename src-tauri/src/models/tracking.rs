@@ -146,6 +146,35 @@ pub struct PlayerPhysicalMetrics {
     pub avg_speed: f64,
 }
 
+/// A player's most demanding passages, one row for every length.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerPassages {
+    pub player_id: String,
+    pub team_id: String,
+    pub side: Option<TeamSide>,
+    pub lengths: Vec<PassageLength>,
+}
+
+/// The hardest passages of one length; none where the player was tracked for less.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PassageLength {
+    pub minutes: i32,
+    /// With the most distance.
+    pub distance: Option<Passage>,
+    /// With the most distance above 20 km/h.
+    pub fast: Option<Passage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Passage {
+    pub start_ms: f64,
+    pub metres: f64,
+    pub fast_metres: f64,
+}
+
 /// A team's distance in one minute of one period.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

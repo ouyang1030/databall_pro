@@ -2,8 +2,9 @@ use crate::commands::blocking;
 use crate::db::DuckDb;
 use crate::error::AppResult;
 use crate::models::{
-    PlayerPhysicalMetrics, ProviderAnalysisData, TeamDistanceTimeSeries, TrackedGoalkeepers,
-    TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingQcReport, TrackingWindow,
+    PlayerPassages, PlayerPhysicalMetrics, ProviderAnalysisData, TeamDistanceTimeSeries,
+    TrackedGoalkeepers, TrackedPlayer, TrackedPlayerPoint, TrackingExtent, TrackingQcReport,
+    TrackingWindow,
 };
 use tauri::AppHandle;
 
@@ -230,6 +231,26 @@ pub async fn compute_physical_metrics(
             start.elapsed()
         );
         Ok(metrics)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn compute_peak_passages(
+    app: AppHandle,
+    project_id: String,
+    time_range: Option<(f64, f64)>,
+) -> AppResult<Vec<PlayerPassages>> {
+    blocking::with(app, move |db: &DuckDb| {
+        let start = std::time::Instant::now();
+        let players = db.compute_peak_passages(&project_id, time_range)?;
+        log::info!(
+            "Computed passages of {} players in {:.2?}",
+            players.len(),
+            start.elapsed()
+        );
+        Ok(players)
     })
     .await
 }

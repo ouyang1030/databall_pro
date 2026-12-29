@@ -69,6 +69,7 @@ commands.allow = [
   "load_active_provider_analysis_data",
   "analyze_player",
   "compute_physical_metrics",
+  "compute_peak_passages",
   "compute_team_distance_timeline",
   "compute_tracking_qc",
   "preflight_provider_bundle",

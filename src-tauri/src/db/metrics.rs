@@ -64,6 +64,9 @@
 use super::DuckDb;
 use crate::error::{AppError, AppResult};
 
+/// Above this a step is high-speed running or sprinting (20 km/h).
+pub(super) const FAST_MS: f64 = 5.556;
+
 // All adapters assign consecutive internal frame IDs. Keep invalid rows until
 // after LAG so a missing player, period change or fill breaks both sides.
 pub(super) const MOTION: &str = r#"
@@ -273,7 +276,7 @@ impl DuckDb {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::provider::NewProviderDataset;
     use super::DuckDb;
     use crate::models::{
@@ -281,15 +284,15 @@ mod tests {
     };
 
     /// One player's position at one sample, in metres on the data clock.
-    struct Step {
-        at_ms: i64,
-        x: f64,
-        y: f64,
+    pub(in crate::db) struct Step {
+        pub at_ms: i64,
+        pub x: f64,
+        pub y: f64,
     }
 
     /// Build an activated single-player dataset from an explicit path, so each
     /// test states the exact geometry its expectation is derived from.
-    fn dataset_from(path: &[Step]) -> DuckDb {
+    pub(in crate::db) fn dataset_from(path: &[Step]) -> DuckDb {
         let db = DuckDb::new();
         db.connect(":memory:").unwrap();
         db.init_schema().unwrap();
@@ -348,7 +351,7 @@ mod tests {
 
     /// A straight run along +x: `samples` positions, `interval_ms` apart,
     /// `step_m` between each.
-    fn straight_line(samples: usize, interval_ms: i64, step_m: f64) -> Vec<Step> {
+    pub(in crate::db) fn straight_line(samples: usize, interval_ms: i64, step_m: f64) -> Vec<Step> {
         (0..samples)
             .map(|index| Step {
                 at_ms: index as i64 * interval_ms,

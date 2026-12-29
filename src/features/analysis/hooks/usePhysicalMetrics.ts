@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { commands } from '@/lib/tauri-bindings'
 import type {
+  PlayerPassages,
   PlayerPhysicalMetrics,
   TeamDistanceTimeSeries,
   TeamSide,
@@ -66,6 +67,60 @@ export function usePhysicalMetrics(
     Promise.all((JSON.parse(key) as Part[]).map(load))
       .then(loaded => {
         if (active) setAnswer({ key, players: loaded.flat() })
+      })
+      .catch((error: unknown) => {
+        if (active) setAnswer({ key, players: [], error: messageOf(error) })
+      })
+    return () => {
+      active = false
+    }
+  }, [key, project, isMissing])
+
+  return answer?.key === key ? answer : undefined
+}
+
+/** Every player's most demanding passages in the chosen time of the match,
+ *  loaded once they are wanted. Annotations do not limit them. */
+export function usePassages(
+  { project, live }: PlayerScopeState,
+  isWanted: boolean
+) {
+  const clock = useDataClock()
+  const [answer, setAnswer] = useState<{
+    key: string
+    players: PlayerPassages[]
+    error?: string
+  }>()
+  const ranges = playerRanges(
+    {
+      ...live,
+      annotated: false,
+      filter: { ...live.filter, team: undefined },
+    },
+    null,
+    [],
+    clock
+  )
+  const key = JSON.stringify(ranges)
+  const isMissing = isWanted && answer?.key !== key
+
+  useEffect(() => {
+    if (!project || !isMissing) return
+    let active = true
+    const load = async () => {
+      const chosen = JSON.parse(key) as typeof ranges
+      if (chosen?.length === 0) return []
+      const range = chosen?.[0]
+      const result = await commands.computePeakPassages(
+        project,
+        range ? [range[0] * 1000, range[1] * 1000] : null
+      )
+      if (result.status === 'error') throw new Error(result.error.message)
+      return result.data
+    }
+    load()
+      .then(players => {
+        if (active) setAnswer({ key, players })
       })
       .catch((error: unknown) => {
         if (active) setAnswer({ key, players: [], error: messageOf(error) })

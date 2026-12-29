@@ -106,6 +106,42 @@ it.each(availableLanguages)(
 )
 
 it.each(availableLanguages)(
+  'has every string of the passages in %s',
+  async language => {
+    const passage = { startMs: 0, metres: 200, fastMetres: 60 }
+    vi.spyOn(commands, 'computePeakPassages').mockResolvedValue({
+      status: 'ok',
+      data: [
+        {
+          ...player,
+          lengths: [
+            { minutes: 1, distance: passage, fast: passage },
+            { minutes: 3, distance: null, fast: null },
+          ],
+        },
+      ],
+    })
+    await i18n.changeLanguage(language)
+    const user = userEvent.setup({ pointerEventsCheck: 0 })
+    render(<PhysicalMetricsDialog open onOpenChange={vi.fn()} />)
+    await user.click(
+      screen.getByRole('radio', { name: i18n.t('analysis.metrics.passages') })
+    )
+    await user.click(await screen.findByRole('button', { name: '200.0' }))
+    expectStrings()
+    await user.click(
+      screen.getByRole('checkbox', {
+        name: i18n.t('analysis.explorer.annotated'),
+      })
+    )
+    expect(
+      screen.getByText(i18n.t('analysis.metrics.continuousOnly'))
+    ).toBeVisible()
+    expectStrings()
+  }
+)
+
+it.each(availableLanguages)(
   'has every string of both comparisons in %s',
   async language => {
     vi.spyOn(commands, 'analyzePlayer').mockImplementation(

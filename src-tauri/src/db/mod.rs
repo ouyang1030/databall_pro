@@ -10,6 +10,7 @@ pub mod duckdb;
 mod frames; // Extension impls on DuckDb for single-frame + bulk frame reads.
 mod gaps; // Extension impls on DuckDb for data-gap persistence.
 mod metrics; // Extension impls on DuckDb for physical-metric queries.
+mod passages; // Extension impls on DuckDb for the most demanding passages.
 pub mod player_analysis;
 mod provider;
 mod provider_latency_sync; // FIFA event-to-frame links by measured latency.

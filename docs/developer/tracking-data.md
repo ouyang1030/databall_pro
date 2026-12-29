@@ -1013,6 +1013,16 @@ counts the minutes of every period from its own first frame, so a team that is
 tracked later still lines up. `teamDistances.ts` puts the periods one after the
 other and gives the home team's lead up to every minute and in every five.
 
+`db/passages.rs` slides windows of 1, 3, 5 and 10 minutes over the same valid
+steps, starting at every sample, for total distance and for distance above
+5.556 m/s. Fixed minutes would read 4 to 15% too low on average. A window lies
+between a player's first and last step of one period and of the chosen time, with
+at least 95% of it tracked: demanding all of it lost up to 17% of a peak to one
+missing frame. Rates divide by the window, not by the tracked time. Of equal
+windows the latest counts, since the review then opens with the running itself.
+The windows slide in Rust because the SQL form took over 3 s a match, against
+about 0.5 s. The view queries one range only, so annotations cannot limit it.
+
 `analyze_player` returns aggregates, review intervals and either action
 details or a 210 × 136 grid. Spatial comparison projects the clipped
 midpoint before assigning time to the five channels at y = ±9.16 and

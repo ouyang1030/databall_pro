@@ -4,7 +4,7 @@ mod spatial;
 
 use super::{
     frames,
-    metrics::{union_ms, MOTION},
+    metrics::{union_ms, FAST_MS, MOTION},
     DuckDb,
 };
 use crate::{
@@ -271,7 +271,7 @@ fn aggregate(
                 }
             }
             let metres = speed * seconds;
-            let fast = if speed > 5.556 { metres } else { 0. };
+            let fast = if speed > FAST_MS { metres } else { 0. };
             row.metres += metres;
             row.fast_metres += fast;
             if let Some(c) = row.clips.last_mut().filter(|c| continuous && c.end_ms == a) {

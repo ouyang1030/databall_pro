@@ -87,17 +87,32 @@ Ballbesitz, bei Schüssen aus der Angriffsrichtung.
 
 ![Physische Metriken in der Spieleransicht mit Gesamtdistanz, Geschwindigkeitszonen sowie Maximal- und Durchschnittsgeschwindigkeit](../../../../assets/physical_metrics.png)
 
-| Ansicht                   | Inhalt                                                                                                 |
-| ------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Spieler**               | Distanz gesamt und je Zone, höchste und mittlere Geschwindigkeit. Ein Klick auf die Kopfzeile sortiert |
-| **Geschwindigkeitszonen** | Die Zonen als Diagramm                                                                                 |
-| **Distanzdifferenz**      | Welches Team mehr lief, über das Spiel und alle 5 Minuten. Nur für beide Teams und das ganze Spiel     |
+| Ansicht                    | Inhalt                                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Spieler**                | Distanz gesamt und je Zone, höchste und mittlere Geschwindigkeit. Ein Klick auf die Kopfzeile sortiert         |
+| **Geschwindigkeitszonen**  | Die Zonen als Diagramm                                                                                         |
+| **Intensivste Abschnitte** | Die intensivsten 1, 3, 5 und 10 Minuten jedes Spielers. Nicht für Annotationen, da durchgehende Zeit nötig ist |
+| **Distanzdifferenz**       | Welches Team mehr lief, über das Spiel und alle 5 Minuten. Nur für beide Teams und das ganze Spiel             |
 
 Die Zonen sind Gehen (0–7 km/h), Joggen (7–14), Laufen (14–20), HSR, also schnelles Laufen
 (20–25), und Sprint (über 25). Die Höchstgeschwindigkeit muss eine halbe Sekunde gehalten
 werden; eine korrigierte Position zählt also nicht als Sprint. Halbzeitpause und Zeit
 außerhalb des Spiels zählen nicht, wo der Anbieter sie kennzeichnet, und Lücken in den Daten
 ergeben keine Distanz.
+
+### Intensivste Abschnitte
+
+Die größte Distanz und die größte Distanz über 20 km/h, die ein Spieler in beliebigen 1, 3, 5
+und 10 Minuten am Stück zurücklegte, in Metern pro Minute. Ein Abschnitt kann jederzeit
+beginnen, nicht nur zur vollen Minute. Die beiden Höchstwerte liegen oft zu verschiedenen
+Zeiten. Ein Klick auf eine Zahl spielt den Abschnitt ab.
+
+- Der Spieler muss mindestens 95 % des Abschnitts erfasst sein. Ein Strich heißt, dass es
+  keinen solchen Abschnitt gibt, etwa bei einem späten Einwechselspieler.
+- Kein Abschnitt geht über die Halbzeitpause. Eine CSV nennt keine Halbzeiten: Wurde die Pause
+  aus der Datei geschnitten, kann ein Abschnitt beide Halbzeiten verbinden.
+- Höchstwerte schwanken von Spiel zu Spiel, über 20 km/h am stärksten. Nimm ein einzelnes
+  Spiel nicht als Trainingsziel und vergleiche keine Anbieter damit.
 
 ### Ein Spieler
 

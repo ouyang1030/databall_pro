@@ -1,14 +1,7 @@
-import { useRef, useState, type RefObject } from 'react'
+import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import {
-  Activity,
-  AlertCircle,
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  Loader2,
-} from 'lucide-react'
+import { Activity, AlertCircle, Loader2 } from 'lucide-react'
 import {
   BarChart,
   Bar,
@@ -20,9 +13,7 @@ import {
   ResponsiveContainer,
 } from 'recharts'
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { TEAM_COLORS } from '@/features/annotation/utils/annotationTeam'
 import { useTimelineFilter } from '@/features/timeline/hooks/useTimelineFilter'
-import { cn } from '@/lib/utils'
 import type { PlayerPhysicalMetrics } from '@/lib/bindings'
 import {
   AdaptiveDialogContent,
@@ -33,6 +24,7 @@ import { useProjectStore } from '@/shared/stores/projectStore'
 import { useTrackingStore } from '@/shared/stores/trackingStore'
 import { useDataClock } from '../hooks/useDataClock'
 import {
+  usePassages,
   usePhysicalMetrics,
   useTeamDistances,
 } from '../hooks/usePhysicalMetrics'
@@ -48,7 +40,15 @@ import {
   playerTeam,
   type Player,
 } from '../utils/playerComparison'
+import { passageOf, type PassageKey } from '../utils/passages'
 import { providerPlayerLabel, providerTeamLabel } from '../utils/providerLabels'
+import { sortRows, type Sort } from '../utils/sortRows'
+import {
+  MetricsTable,
+  type PlayerKey,
+  type PlayerListProps,
+} from './MetricsTable'
+import { PassageTable } from './PassageTable'
 import { PlayerAnalysisPanel } from './PlayerAnalysisPanel'
 import { PlayerBar } from './PlayerComparison'
 import { TeamDistances } from './TeamDistances'
@@ -62,22 +62,12 @@ const ZONES = [
   { key: 'sprint', field: 'sprintDistanceKm', color: '#EF4444' },
 ] as const
 
-const DISTANCES = [
-  'totalDistanceKm',
-  ...ZONES.map(({ field }) => field),
-] as const
-const SPEEDS = ['maxSpeed', 'avgSpeed'] as const
-type SortKey =
-  | 'player'
-  | 'team'
-  | (typeof DISTANCES)[number]
-  | (typeof SPEEDS)[number]
-interface Sort {
-  key: SortKey
-  isAscending: boolean
-}
+type MetricKey =
+  | 'totalDistanceKm'
+  | (typeof ZONES)[number]['field']
+  | 'maxSpeed'
+  | 'avgSpeed'
 
-const UNKNOWN_COLOR = '#71717A'
 const KMH = 3.6
 
 interface PhysicalMetricsDialogProps {
@@ -234,7 +224,7 @@ function Metrics({
   heading: HTMLElement | null
   comparison: ComparisonState
   onComparison: (next: ComparisonState, player: string) => void
-  onPlayer: (player: PlayerPhysicalMetrics) => void
+  onPlayer: (player: PlayerKey) => void
   onJump: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -249,15 +239,26 @@ function Metrics({
     onComparison
   )
   const { filter } = scope.live
-  const [view, setView] = useState<'players' | 'zones' | 'timeline'>('players')
-  const [sort, setSort] = useState<Sort>({
+  const [view, setView] = useState<
+    'players' | 'zones' | 'passages' | 'timeline'
+  >('players')
+  const [sort, setSort] = useState<Sort<MetricKey | 'player' | 'team'>>({
     key: 'totalDistanceKm',
     isAscending: false,
   })
+  const [passageSort, setPassageSort] = useState<
+    Sort<PassageKey | 'player' | 'team'>
+  >({ key: 'distance 1', isAscending: false })
   const scrollRef = useRef(0)
+  const passageScrollRef = useRef(0)
 
-  // One player's analysis would wait behind the query for all.
-  const answer = usePhysicalMetrics(scope, !player)
+  // One player's analysis would wait behind the query for all, and so would
+  // the passages.
+  const answer = usePhysicalMetrics(scope, !player && view !== 'passages')
+  const passages = usePassages(
+    scope,
+    !player && view === 'passages' && !scope.live.annotated
+  )
   const isWhole =
     !filter.team && !scope.live.annotated && (filter.time ?? 'all') === 'all'
   const distances = useTeamDistances(
@@ -265,27 +266,32 @@ function Metrics({
     !player && view === 'timeline' && isWhole
   )
 
-  const labelOf = (m: PlayerPhysicalMetrics, key: SortKey) =>
+  const labelOf = (m: PlayerKey, key: 'player' | 'team') =>
     key === 'player'
       ? providerPlayerLabel(analysis, m.playerId)
-      : key === 'team'
-        ? providerTeamLabel(analysis, m.teamId)
-        : m[key]
-  const rows = (answer?.players ?? [])
-    .filter(m => !filter.team || m.side === filter.team)
-    .sort((a, b) => {
-      const [x, y] = [labelOf(a, sort.key), labelOf(b, sort.key)]
-      const order =
-        typeof x === 'string' && typeof y === 'string'
-          ? x.localeCompare(y, i18n.resolvedLanguage, {
-              numeric: true,
-              sensitivity: 'base',
-            })
-          : Number(x) - Number(y)
-      return sort.isAscending ? order : -order
-    })
+      : providerTeamLabel(analysis, m.teamId)
+  const inTeam = <R extends PlayerKey>(all: R[] | undefined) =>
+    (all ?? []).filter(m => !filter.team || m.side === filter.team)
+  const rows = sortRows(
+    inTeam(answer?.players),
+    sort,
+    (m, key) => (key === 'player' || key === 'team' ? labelOf(m, key) : m[key]),
+    i18n.resolvedLanguage
+  )
+  const passageRows = sortRows(
+    inTeam(passages?.players),
+    passageSort,
+    (m, key) =>
+      key === 'player' || key === 'team'
+        ? labelOf(m, key)
+        : (passageOf(m, key)?.rate ?? null),
+    i18n.resolvedLanguage
+  )
 
   const wholeOnly = isWhole ? undefined : t('analysis.metrics.wholeOnly')
+  const continuousOnly = scope.live.annotated
+    ? t('analysis.metrics.continuousOnly')
+    : undefined
   const waiting = (
     <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
       <Loader2 className="h-5 w-5 animate-spin me-2" />
@@ -310,6 +316,28 @@ function Metrics({
       if (!distances) return waiting
       if (distances.error) return failed(distances.error)
       return <TeamDistances points={distances.points} />
+    }
+    if (view === 'passages') {
+      if (continuousOnly) return empty(continuousOnly)
+      if (!passages) return waiting
+      if (passages.error) return failed(passages.error)
+      if (passageRows.length === 0) return empty(t('analysis.scope.empty'))
+      return (
+        <PassageTable
+          // Another question ends the review of the last one.
+          key={JSON.stringify([filter.team, filter.time])}
+          rows={passageRows}
+          hasTeam={!filter.team}
+          sort={passageSort}
+          onSort={setPassageSort}
+          scrollRef={passageScrollRef}
+          onScroll={top => {
+            passageScrollRef.current = top
+          }}
+          onPlayer={onPlayer}
+          onJump={onJump}
+        />
+      )
     }
     if (!answer) return waiting
     if (answer.error) return failed(answer.error)
@@ -368,6 +396,11 @@ function Metrics({
               { value: 'players', label: t('analysis.metrics.players') },
               { value: 'zones', label: t('analysis.metrics.zones') },
               {
+                value: 'passages',
+                label: t('analysis.metrics.passages'),
+                unavailable: continuousOnly,
+              },
+              {
                 value: 'timeline',
                 label: t('analysis.metrics.difference'),
                 unavailable: wholeOnly,
@@ -381,163 +414,44 @@ function Metrics({
   )
 }
 
-function PlayerTable({
-  rows,
-  hasTeam,
-  sort,
-  onSort,
-  scrollRef,
-  onScroll,
-  onPlayer,
-}: {
-  rows: PlayerPhysicalMetrics[]
-  hasTeam: boolean
-  sort: Sort
-  onSort: (sort: Sort) => void
-  /** Where the list stood when it was last left. */
-  scrollRef: RefObject<number>
-  onScroll: (top: number) => void
-  onPlayer: (player: PlayerPhysicalMetrics) => void
-}) {
+function PlayerTable(list: PlayerListProps<PlayerPhysicalMetrics, MetricKey>) {
   const { t } = useTranslation()
-  const analysis = useTrackingStore(state => state.providerAnalysis)
-
-  const header = (
-    key: SortKey,
-    label: string,
-    zone?: (typeof ZONES)[number]
-  ) => {
-    const isText = key === 'player' || key === 'team'
-    const isActive = sort.key === key
-    const Icon = !isActive
-      ? ArrowUpDown
-      : sort.isAscending
-        ? ArrowUp
-        : ArrowDown
-    return (
-      <th
-        key={key}
-        scope="col"
-        aria-sort={
-          !isActive ? 'none' : sort.isAscending ? 'ascending' : 'descending'
-        }
-        className="p-0 font-medium"
-      >
-        <button
-          type="button"
-          title={[
-            t('analysis.metrics.sortBy', { column: label }),
-            key === 'maxSpeed' && t('analysis.metrics.maxHint'),
-          ]
-            .filter(Boolean)
-            .join('\n')}
-          className={cn(
-            'w-full px-2.5 py-1.5 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset',
-            isText ? 'text-start' : 'text-end',
-            isActive ? 'text-foreground' : 'text-muted-foreground'
-          )}
-          // Numbers open with the largest on top, names from A.
-          onClick={() =>
-            onSort({ key, isAscending: isActive ? !sort.isAscending : isText })
-          }
-        >
-          <span className="inline-flex items-center gap-1">
-            {zone && (
-              <span
-                aria-hidden="true"
-                className="size-2 shrink-0 rounded-sm"
-                style={{ background: zone.color }}
-              />
-            )}
-            {label}
-            <Icon
-              className={cn('size-3 shrink-0', !isActive && 'opacity-40')}
-              aria-hidden="true"
-            />
-          </span>
-          {zone && (
-            <span className="block font-normal whitespace-nowrap">
-              {' '}
-              <bdi>{t(`analysis.metrics.zones.${zone.key}`)}</bdi>
-            </span>
-          )}
-        </button>
-      </th>
-    )
-  }
-
   return (
-    <div
-      ref={element => {
-        if (element) element.scrollTop = scrollRef.current
-      }}
-      onScroll={event => onScroll(event.currentTarget.scrollTop)}
-      className="max-h-[calc(100dvh-14rem)] overflow-auto overscroll-contain rounded-md border border-border"
-    >
-      <table className="w-full min-w-[760px] text-end text-xs tabular-nums">
-        <thead className="sticky top-0 z-10 bg-panel-raised align-top">
-          <tr className="[&_th]:px-2.5 [&_th]:pt-1.5 [&_th]:text-center [&_th]:font-medium">
-            <td colSpan={hasTeam ? 2 : 1} />
-            <th scope="colgroup" colSpan={DISTANCES.length}>
-              {t('analysis.metrics.distanceKm')}
-            </th>
-            <th scope="colgroup" colSpan={SPEEDS.length}>
-              {t('analysis.metrics.speedKmh')}
-            </th>
-          </tr>
-          <tr>
-            {header('player', t('analysis.metrics.table.player'))}
-            {hasTeam && header('team', t('analysis.metrics.table.team'))}
-            {header('totalDistanceKm', t('analysis.metrics.table.total'))}
-            {ZONES.map(zone =>
-              header(zone.field, t(`analysis.metrics.table.${zone.key}`), zone)
-            )}
-            {header('maxSpeed', t('analysis.metrics.table.maxSpd'))}
-            {header('avgSpeed', t('analysis.metrics.table.avgSpd'))}
-          </tr>
-        </thead>
-        <tbody className="[&_td]:px-2.5 [&_td]:py-1.5">
-          {rows.map(m => (
-            <tr
-              key={`${m.teamId} ${m.playerId}`}
-              className="border-t border-border hover:bg-muted/40"
-            >
-              <th scope="row" className="px-2.5 py-1.5 text-start font-medium">
-                <button
-                  type="button"
-                  className="text-start underline underline-offset-2"
-                  onClick={() => onPlayer(m)}
-                >
-                  {providerPlayerLabel(analysis, m.playerId)}
-                </button>
-              </th>
-              {hasTeam && (
-                <td className="text-start">
-                  <span className="inline-flex items-center gap-1.5">
-                    <span
-                      aria-hidden="true"
-                      className="size-2 shrink-0 rounded-full"
-                      style={{
-                        background: m.side
-                          ? TEAM_COLORS[m.side]
-                          : UNKNOWN_COLOR,
-                      }}
-                    />
-                    {providerTeamLabel(analysis, m.teamId)}
-                  </span>
-                </td>
-              )}
-              {DISTANCES.map(field => (
-                <td key={field}>{m[field].toFixed(2)}</td>
-              ))}
-              {SPEEDS.map(field => (
-                <td key={field}>{(KMH * m[field]).toFixed(1)}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <MetricsTable
+      {...list}
+      groups={[
+        {
+          label: t('analysis.metrics.distanceKm'),
+          columns: [
+            {
+              key: 'totalDistanceKm',
+              label: t('analysis.metrics.table.total'),
+            },
+            ...ZONES.map(({ key, field, color }) => ({
+              key: field,
+              label: t(`analysis.metrics.table.${key}`),
+              zone: { color, range: t(`analysis.metrics.zones.${key}`) },
+            })),
+          ],
+        },
+        {
+          label: t('analysis.metrics.speedKmh'),
+          columns: [
+            {
+              key: 'maxSpeed',
+              label: t('analysis.metrics.table.maxSpd'),
+              hint: t('analysis.metrics.maxHint'),
+            },
+            { key: 'avgSpeed', label: t('analysis.metrics.table.avgSpd') },
+          ],
+        },
+      ]}
+      cell={(m, key) =>
+        key === 'maxSpeed' || key === 'avgSpeed'
+          ? (KMH * m[key]).toFixed(1)
+          : m[key].toFixed(2)
+      }
+    />
   )
 }
 
