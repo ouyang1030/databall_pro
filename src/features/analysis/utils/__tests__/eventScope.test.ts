@@ -185,6 +185,18 @@ describe('matchClock', () => {
     expect(matchClock(6365, 2, clock.starts)).toBe('90+1:05')
     expect(matchClock(6365, 1, [])).toBe('106:05')
   })
+
+  it('loses no second to rounding', () => {
+    const start = 3825.64
+    // The difference is 299.99999999999955.
+    expect(start + 300 - start).toBeLessThan(300)
+    const starts: DataClock['starts'] = [
+      [1, 0],
+      [2, start],
+    ]
+    expect(matchClock(start + 300, 2, starts)).toBe('50:00')
+    expect(matchClock(start + 299.96, 2, starts)).toBe('49:59')
+  })
 })
 
 it('places an event in the video and keeps its preview inside its half', () => {

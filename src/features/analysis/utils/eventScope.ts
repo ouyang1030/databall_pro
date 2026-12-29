@@ -191,7 +191,9 @@ export function matchClock(
 ): string {
   const start = starts.find(([id]) => id === period)?.[1]
   const known = hasHalves(starts) && start !== undefined
-  const elapsed = Math.max(0, Math.floor(known ? time - start : time))
+  // The difference can fall just short of a whole second.
+  const ms = Math.round((known ? time - start : time) * 1000)
+  const elapsed = Math.max(0, Math.floor(ms / 1000))
   const minutes = Math.floor(elapsed / 60)
   const rest = pad(elapsed % 60)
   const [base, length] = (known && PERIODS[period - 1]) || [0, Infinity]
