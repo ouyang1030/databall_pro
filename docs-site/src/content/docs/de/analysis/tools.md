@@ -111,9 +111,10 @@ Klick auf den Balken schließt es.
   Distanz in diesen fünf Minuten.
 - **Relativer Anteil (%)** zeigt, woraus sie bestand. Der Umriss liegt immer bei 100 %, ein
   Rückgang der Distanz ist also nur in Metern zu sehen.
-- Jede Halbzeit beginnt und endet mit 2,5 Minuten ohne Punkt, ebenso die Zeit eines
-  Einwechselspielers. Eine gestrichelte Linie markiert die Halbzeitpause. Eine CSV nennt keine
-  Halbzeiten und hat daher keine Linie.
+- In den ersten und letzten 2,5 Minuten einer Halbzeit oder der Einsatzzeit eines Spielers
+  verläuft das Diagramm waagerecht: Es zeigt die ersten oder letzten vollen fünf Minuten. Eine
+  gestrichelte Linie markiert die Halbzeitpause. Eine CSV nennt keine Halbzeiten und hat daher
+  keine Linie.
 - Der Spieler muss mindestens 95 % der fünf Minuten erfasst sein, sonst hat das Diagramm eine
   Lücke.
 - Nicht für Annotationen, da durchgehende Zeit nötig ist.

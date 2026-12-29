@@ -107,8 +107,9 @@ fast. Point at it to read the five minutes. Click the bar again to close it.
   distance in those five minutes.
 - **Relative share (%)** shows how the running was made up. Its outline is always 100%,
   so a fall in distance only shows in metres.
-- Each half begins and ends with 2.5 minutes without a point, and so does the time of a
-  substitute. A dashed line marks half-time. A CSV names no periods, so it has no line.
+- In the first and last 2.5 minutes of a half, or of a player's time on the pitch, the
+  chart runs level: it shows the first or last full five minutes. A dashed line marks
+  half-time. A CSV names no periods, so it has no line.
 - The player has to be tracked for at least 95% of the five minutes. Otherwise the chart
   has a gap.
 - Not for annotations, since it needs continuous time.

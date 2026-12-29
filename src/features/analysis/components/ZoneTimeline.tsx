@@ -137,7 +137,9 @@ function ZoneAreas({
             <ReferenceLine
               key={x}
               x={x}
-              stroke="var(--muted-foreground)"
+              // Grey that shows on the areas too.
+              stroke="var(--foreground)"
+              strokeOpacity={0.7}
               strokeDasharray="4 4"
             />
           ))}

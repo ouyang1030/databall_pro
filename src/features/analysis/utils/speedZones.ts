@@ -20,9 +20,7 @@ const PARTS = WINDOW * 6
 /** The share of the window in which the player has to be tracked. */
 const TRACKED = 0.95
 
-export interface ZonePoint {
-  /** The middle of the window: minutes shown before it, without the breaks. */
-  x: number
+interface Reading {
   /** The window in match time, as `41:20 – 45+1:20`. */
   label: string
   total: number
@@ -30,6 +28,11 @@ export interface ZonePoint {
   metres: number[]
   /** Per cent of the total; none without any. */
   shares: number[] | null
+}
+
+export interface ZonePoint extends Reading {
+  /** Minutes shown before it, without the breaks. */
+  x: number
 }
 
 /** The areas end here. */
@@ -43,9 +46,10 @@ const sum = (parts: ZonePart[], of: (part: ZonePart) => number) =>
   parts.reduce((total, part) => total + of(part), 0)
 
 /**
- * A player's distance by zone in every window of five minutes, one every ten
- * seconds. Windows lie between the first and the last movement of a period, and
- * lost time is not made up for.
+ * A player's distance by zone in the five minutes around every ten seconds.
+ * Those lie between the first and the last movement of a period, and lost time
+ * is not made up for. Where they would reach beyond, the nearest five minutes
+ * count: a shorter window scaled up would show peaks that never were.
  */
 export function zoneTimeline(stretches: ZoneStretch[], starts: PeriodStarts) {
   const known = hasHalves(starts)
@@ -75,29 +79,39 @@ export function zoneTimeline(stretches: ZoneStretch[], starts: PeriodStarts) {
     const kickOff = known ? (starts.find(([id]) => id === period)?.[1] ?? 0) : 0
     const clock = (minute: number) =>
       matchClock(kickOff + Math.round((from + minute) * 60), period, starts)
-    const tracked = parts.flatMap((of, at) => (of.trackedMs > 0 ? [at] : []))
-    const last = tracked.at(-1) ?? -1
-    for (let at = tracked[0] ?? 0; at + PARTS <= last + 1; at++) {
-      const minute = at / 6
-      // The last part may be shorter than the others.
-      if (minute + WINDOW > to - from + 1e-9) break
-      const x = origin + minute + WINDOW / 2
+    const reading = (at: number): Reading | undefined => {
       const inside = parts.slice(at, at + PARTS)
-      if (sum(inside, of => of.trackedMs) < TRACKED * WINDOW * 60_000) {
-        points.push({ x })
-        continue
-      }
+      if (sum(inside, of => of.trackedMs) < TRACKED * WINDOW * 60_000)
+        return undefined
       const metres = ZONES.map((_, zone) =>
         sum(inside, of => of.metres[zone] ?? 0)
       )
       const total = metres.reduce((a, b) => a + b, 0)
-      points.push({
-        x,
-        label: `${clock(minute)} – ${clock(minute + WINDOW)}`,
+      return {
+        label: `${clock(at / 6)} – ${clock(at / 6 + WINDOW)}`,
         total,
         metres,
         shares: total > 0 ? metres.map(of => (100 * of) / total) : null,
-      })
+      }
+    }
+    // The last part may be shorter than the others.
+    const whole = Math.floor(lengthMs / 10_000)
+    const tracked = parts.flatMap((of, at) => (of.trackedMs > 0 ? [at] : []))
+    const last = Math.min(whole, (tracked.at(-1) ?? -1) + 1) - PARTS
+    const first = tracked[0] ?? 0
+    const windows = parts.map((_, at) =>
+      at >= first && at <= last ? reading(at) : undefined
+    )
+    let isOpen = false
+    for (let at = 0; at <= whole; at++) {
+      const middle = at - PARTS / 2
+      let found = windows[middle]
+      for (let d = 1; !found && d <= PARTS / 2; d++)
+        found = windows[middle - d] ?? windows[middle + d]
+      if (found) points.push({ x: origin + at / 6, ...found })
+      else if (isOpen) points.push({ x: origin + at / 6 })
+      isOpen = !!found
+      if (found && at === whole) points.push({ x: end, ...found })
     }
   }
   return { points, ticks, breaks, end, isEmpty: !points.some(of => of.metres) }

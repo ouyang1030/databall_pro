@@ -28,19 +28,32 @@ const drawn = (of: ReturnType<typeof zoneTimeline>) =>
   of.points.filter((point): point is ZonePoint => !!point.metres)
 
 describe('zoneTimeline', () => {
-  it('puts the windows in their middle, one every ten seconds', () => {
-    const { points, end } = zoneTimeline([stretch(600)], [])
-    expect(points).toHaveLength(31)
+  it('has the five minutes around every ten seconds, or the nearest', () => {
+    const { points, end } = zoneTimeline([stretch(604)], [])
     expect(points[0]).toMatchObject({
-      x: 2.5,
+      x: 0,
       label: '00:00 – 05:00',
       total: 300,
       metres: [300, 0, 0, 0, 0],
       shares: [100, 0, 0, 0, 0],
     })
-    expect(points[1]?.x).toBeCloseTo(2.5 + 1 / 6)
-    expect(points.at(-1)).toMatchObject({ x: 7.5, label: '05:00 – 10:00' })
-    expect(end).toBe(10)
+    const labels = drawn(zoneTimeline([stretch(604)], [])).map(of => of.label)
+    // Up to 2:30 there is no other.
+    expect(labels.indexOf('00:10 – 05:10')).toBe(16)
+    expect(points[16]?.x).toBeCloseTo(2.5 + 1 / 6)
+    expect(labels[30]).toBe('02:30 – 07:30')
+    expect(labels.indexOf('05:00 – 10:00')).toBe(45)
+    // The areas reach the end, which no ten seconds fall on.
+    expect(points.at(-1)).toMatchObject({ x: end, label: '05:00 – 10:00' })
+    expect(end).toBeCloseTo(604 / 60)
+  })
+
+  it('has no peak at the end that five minutes do not have', () => {
+    const sprint = (at: number) =>
+      at >= 580 ? { metres: [0, 0, 0, 0, 80] as never } : {}
+    const points = drawn(zoneTimeline([stretch(600, sprint)], []))
+    expect(points.at(-1)?.metres).toEqual([280, 0, 0, 0, 160])
+    expect(Math.max(...points.map(of => of.total))).toBe(440)
   })
 
   it('holds a whole sprint across a mark of five minutes', () => {
@@ -53,7 +66,7 @@ describe('zoneTimeline', () => {
       expect(total).toBe(metres.reduce((a, b) => a + b))
   })
 
-  it('breaks at half-time, in the match clock of each half', () => {
+  it('meets at half-time without joining, on the clock of each half', () => {
     const timeline = zoneTimeline(
       [stretch(47 * 60), stretch(48 * 60, undefined, { period: 2 })],
       HALVES
@@ -63,11 +76,11 @@ describe('zoneTimeline', () => {
     const at = timeline.points.findIndex(of => !of.metres)
     expect(timeline.points[at]).toEqual({ x: 47 })
     expect(timeline.points[at - 1]).toMatchObject({
-      x: 44.5,
+      x: 47,
       label: '42:00 – 45+2:00',
     })
     expect(timeline.points[at + 1]).toMatchObject({
-      x: 49.5,
+      x: 47,
       label: '45:00 – 50:00',
     })
     expect(timeline.ticks.map(({ x, label }) => [x, label])).toEqual([
@@ -87,7 +100,7 @@ describe('zoneTimeline', () => {
       zoneTimeline([stretch(2700, late, { period: 2 })], HALVES)
     )
     expect(points[0]).toMatchObject({
-      x: 27.5,
+      x: 25,
       label: '70:00 – 75:00',
       total: 300,
     })
@@ -98,11 +111,10 @@ describe('zoneTimeline', () => {
       at === 300 || at === 310 ? { ...LOST, trackedMs: 10_000 - ms } : {}
     const some = zoneTimeline([stretch(620, lost(7500))], [])
     expect(some.points.every(of => of.metres)).toBe(true)
-    expect(drawn(some)[15]?.total).toBe(280)
+    expect(drawn(some)[30]?.total).toBe(280)
     const more = zoneTimeline([stretch(620, lost(7600))], [])
-    expect(more.points.some(of => !of.metres)).toBe(true)
     // Only the windows with both of them.
-    expect(drawn(more).map(of => of.label)).toEqual([
+    expect([...new Set(drawn(more).map(of => of.label))]).toEqual([
       '00:00 – 05:00',
       '00:10 – 05:10',
       '05:10 – 10:10',
@@ -110,12 +122,26 @@ describe('zoneTimeline', () => {
     ])
   })
 
+  it('has a gap as long as the time that was lost', () => {
+    // A CSV without periods, whose players leave at half-time.
+    const off = (at: number) => (at >= 2700 && at < 3600 ? LOST : {})
+    const { points } = zoneTimeline([stretch(6300, off)], [])
+    const at = points.findIndex(of => !of.metres)
+    // Five per cent of the last five minutes may be lost.
+    expect(points[at - 1]?.x).toBeCloseTo(45 + 1 / 6)
+    expect(points[at + 1]?.x).toBeCloseTo(60 - 1 / 6)
+    expect(points.filter(of => !of.metres)).toHaveLength(1)
+    for (const [i, of] of points.entries())
+      expect(of.x).toBeGreaterThanOrEqual(points[i - 1]?.x ?? 0)
+  })
+
   it('shows the chosen time only, with closer marks', () => {
     const { points, ticks, end } = zoneTimeline(
       [stretch(900, undefined, { period: 2, startMs: 900_000 })],
       HALVES
     )
-    expect(points[0]).toMatchObject({ x: 2.5, label: '60:00 – 65:00' })
+    expect(points[0]).toMatchObject({ x: 0, label: '60:00 – 65:00' })
+    expect(points.at(-1)).toMatchObject({ x: 15, label: '70:00 – 75:00' })
     expect(ticks).toEqual([
       { x: 0, label: '60′' },
       { x: 5, label: '65′' },

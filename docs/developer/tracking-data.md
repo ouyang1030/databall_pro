@@ -1025,8 +1025,11 @@ about 0.5 s. The view queries one range only, so annotations cannot limit it.
 
 `db/zones.rs` gives one player's metres by speed zone in every ten seconds of each
 period, splitting steps at the marks, so all parts together equal the player's bar.
-`speedZones.ts` adds them up to five minutes, one window every ten seconds, drawn at
-its middle. Fixed five minutes would cut the peak of running above 20 km/h by about
+`speedZones.ts` adds them up to the five minutes around every ten seconds. Near the
+edge of a period or of the player's time the nearest full five minutes count, so that
+the areas reach half-time. Shorter windows scaled up gave 11 of 31 players in one match
+a peak at an edge that was higher than any real five minutes, by up to 45% above
+20 km/h. Fixed five minutes would cut the peak of running above 20 km/h by about
 15% on average, and by up to 41% for one player. The rules for lost time are those of
 the passages. The zone limits are `ZONE_LIMITS` in `db/metrics.rs`, for both the bars
 and the areas. The axis of the shares has fixed ticks, since rounding makes their sum
