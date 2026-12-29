@@ -41,7 +41,7 @@ export function TimelineRetagStatus() {
     <span
       role={error ? 'alert' : 'status'}
       title={status}
-      className={`max-w-72 truncate text-[10px] me-2 ${error ? 'text-destructive' : 'text-cyan-400'}`}
+      className={`min-w-0 truncate text-[10px] me-2 ${error ? 'text-destructive' : 'text-cyan-400'}`}
     >
       {status}
     </span>

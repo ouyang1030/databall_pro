@@ -471,7 +471,7 @@ export function TimelinePanel() {
     <div className="flex flex-col h-full w-full bg-workspace border-t border-border">
       {/* Toolkit Header */}
       <div className="flex items-center justify-between px-2 py-1 bg-panel border-b border-border h-8 shrink-0">
-        <span className="text-sm text-muted-foreground font-medium">
+        <span className="shrink-0 me-2 text-sm text-muted-foreground font-medium">
           {t('timeline.title')}{' '}
           {!isVideoLoaded && (
             <span className="text-foreground-subtle">
