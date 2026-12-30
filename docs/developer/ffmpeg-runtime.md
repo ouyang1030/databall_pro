@@ -1,6 +1,6 @@
 # FFmpeg Runtime
 
-Databallpro starts the FFmpeg program; it does not link its libraries. The app takes the
+DataballPro starts the FFmpeg program; it does not link its libraries. The app takes the
 first of these that runs:
 
 1. `DATABALLPRO_FFMPEG`, for development and tests. If it is set, nothing else is tried.

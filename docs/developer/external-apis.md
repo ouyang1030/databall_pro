@@ -1,6 +1,6 @@
 # Network Access
 
-Databallpro has no server, no accounts and no API keys. These parts use the network:
+DataballPro has no server, no accounts and no API keys. These parts use the network:
 
 | What                  | Who sends the request  | For                                                                    |
 | --------------------- | ---------------------- | ---------------------------------------------------------------------- |

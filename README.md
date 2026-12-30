@@ -1,9 +1,9 @@
-# Databallpro
+# DataballPro
 
 A desktop app for football video analysis. Tag events, draw on clips, and read the
 match's tracking data next to the video. For macOS, Windows and Linux.
 
-![The workspace with video, 2D pitch, timeline and annotation details](docs-site/src/assets/main_dashboard.png)
+![The match video and the 2D pitch side by side, with the timeline below; the footage is blurred](docs-site/src/assets/workspace.png)
 
 ## Features
 
@@ -14,8 +14,8 @@ match's tracking data next to the video. For macOS, Windows and Linux.
   shape, formations and marking.
 - **Draw** arrows, halos, zones and player tags that follow a player or appear in a
   freeze frame, and export them in the video.
-- **Analyse** passes, running and positions by match context, compare periods and
-  players, and check agreement between coders.
+- **Analyse** passes, running and positions by match context, find each player's most
+  demanding minutes, compare periods and players, and check agreement between coders.
 - **Record live** from a web player, a stream or a capture device, and annotate while
   it runs.
 - **Export** annotations, events and tracking data as CSV or JSON, or your clips as
@@ -26,18 +26,23 @@ match's tracking data next to the video. For macOS, Windows and Linux.
 Get the installer from the
 [latest release](https://github.com/ouyang1030/DataballPro/releases/latest):
 
-| System                | File                                            |
-| --------------------- | ----------------------------------------------- |
-| Windows               | `x64-setup.exe`, or the MSI for managed devices |
-| macOS (Apple silicon) | `.dmg`                                          |
-| Linux                 | `.AppImage`                                     |
+| System                              | File                                            |
+| ----------------------------------- | ----------------------------------------------- |
+| Windows (x64)                       | `x64-setup.exe`, or the MSI for managed devices |
+| macOS 13 or later, Apple silicon    | `.dmg`                                          |
+| Linux (x86_64), glibc 2.38 or later | `.AppImage`                                     |
+
+FFmpeg is included. The installers are not signed, so macOS and Windows warn at the first
+start. The [download page](https://ouyang1030.github.io/DataballPro/download/) says what
+to do.
 
 The [Help Center](https://ouyang1030.github.io/DataballPro/) explains how to use the
 app, in English, German and Chinese.
 
 ## Development
 
-You need Node.js 24, Rust and FFmpeg. `rust-toolchain.toml` pins the Rust version.
+You need Node.js 24, Rust and FFmpeg, best 8.1 or later. `rust-toolchain.toml` pins the
+Rust version.
 
 ```bash
 git clone https://github.com/ouyang1030/databall_pro.git

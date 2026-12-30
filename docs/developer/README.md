@@ -1,6 +1,6 @@
 # Developer Documentation
 
-How Databallpro is built and extended, for developers and AI coding agents. Start with the
+How DataballPro is built and extended, for developers and AI coding agents. Start with the
 [Architecture Guide](./architecture-guide.md), then read the document for the part you change.
 
 ## Structure

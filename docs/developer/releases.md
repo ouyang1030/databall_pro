@@ -10,7 +10,8 @@ The installers have a repository of their own, apart from the source. Both are p
 | `ouyang1030/DataballPro`  | Releases with installers and `latest.json`, and the help centre |
 
 GitHub's own token cannot write to the second one, so the workflows use `RELEASE_REPO_TOKEN`.
-A commit of the first does not exist in the second, so its tags are cut from its `main`.
+A commit of the first does not exist in the second, so its tags are cut from its `main`. The
+second has README files of its own in three languages, which no workflow updates.
 
 ## Make a release
 
@@ -46,7 +47,8 @@ never looks by itself.
 | `latest.json`, `.sig`, `.app.tar.gz` | The updater                    |
 
 If a run fails, nothing is published. Fix the cause, move the tag to the new commit and push it
-with `--force`.
+with `--force`. Once the release is published, leave its commit and tag alone: later changes are
+new commits.
 
 ## Set up once
 

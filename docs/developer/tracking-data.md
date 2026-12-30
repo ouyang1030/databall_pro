@@ -204,7 +204,7 @@ touch cannot be singled out keeps empty synchronization fields. Its
 `sync_confidence` is an alignment score, not a probability, and is included in
 the dataset's average. Measured against hand-labelled frames on two matches,
 about 75–90% of clearances and 45% of recoveries land within 80 ms; see
-`openspec/changes/add-trajectory-event-sync/methodology.md`. The alignment
+`openspec/changes/archive/2026-12-25-add-trajectory-event-sync/methodology.md`. The alignment
 core is database-free; `sync/store.rs` is its only database side, and
 `sync/bench.rs` (ignored tests, `DBP_SYNC_BENCH`) measures it on local
 projects.
@@ -955,6 +955,11 @@ nothing, never one for the other. It takes the annotations of the player's own
 team and those without a team, and merges overlaps, so a player in two
 simultaneous phases contributes each sample only once. A home phase never
 limits the away team. A team that the filter leaves out has no time.
+
+The data has whole milliseconds, but the period starts arrive in seconds. Round when you
+convert or subtract them: `(3825.64 + 900) * 1000` is a little less than 4725640, and
+`3825.64 + 300 - 3825.64` a little less than 300. Without it, the speed zones lost the last
+ten seconds of a quarter hour, and `matchClock` showed 49:59 for 50:00.
 
 ### Comparing players' scopes
 

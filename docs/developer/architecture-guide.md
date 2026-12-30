@@ -1,6 +1,6 @@
 # Architecture Guide
 
-How Databallpro is put together: windows, actions, files, data and security.
+How DataballPro is put together: windows, actions, files, data and security.
 The linked documents go into detail.
 
 ## Windows
