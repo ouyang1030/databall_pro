@@ -38,6 +38,8 @@ export interface TrackingFrame {
   ball: BallPosition | null
   /** Origin partition in DuckDB. CSV/imported data is `csv`; AI tracking data is `ai` or `ai-raw`. */
   source?: string
+  /** `'true'` when the frame's period is stored rotated 180° against the source. */
+  source_rotated?: string
 }
 
 export interface GapInterval {

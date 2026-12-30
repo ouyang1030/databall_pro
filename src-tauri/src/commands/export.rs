@@ -575,8 +575,11 @@ fn write_fused_export_windowed(
             ));
         }
         for key in frame.attributes.into_keys() {
-            // Absolute time already has its own `Timestamp_Absolute` column.
-            if key == crate::db::ABSOLUTE_TIMESTAMP_ATTRIBUTE {
+            // Absolute time already has its own `Timestamp_Absolute` column, and
+            // the rotation only tells the pitch panel how to draw.
+            if key == crate::db::ABSOLUTE_TIMESTAMP_ATTRIBUTE
+                || key == crate::db::SOURCE_ROTATED_ATTRIBUTE
+            {
                 continue;
             }
             unique_attributes.insert(key);
@@ -1355,7 +1358,7 @@ fn export_annotations_only_blocking(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{NewProviderDataset, ABSOLUTE_TIMESTAMP_ATTRIBUTE};
+    use crate::db::{NewProviderDataset, ABSOLUTE_TIMESTAMP_ATTRIBUTE, SOURCE_ROTATED_ATTRIBUTE};
     use crate::models::{
         BallPosition, CanonicalEventType, CanonicalProviderEvent, PlayerPosition,
         ProviderBundleKind, ProviderCoordinateTransform, ProviderFrameSample,
@@ -1548,14 +1551,14 @@ mod tests {
             &[ProviderCoordinateTransform {
                 transform_id: "tracking-pitch".to_string(),
                 domain: "tracking".to_string(),
-                period_id: None,
+                period_id: Some(1),
                 source_system: "fixture".to_string(),
                 source_units: "metres".to_string(),
                 source_origin: "pitch_centre".to_string(),
                 target_origin: "pitch_centre".to_string(),
                 pitch_length_m: 105.0,
                 pitch_width_m: 68.0,
-                source_to_canonical_json: "{}".to_string(),
+                source_to_canonical_json: r#"{"x":{"scale":-1.0},"y":{"scale":-1.0}}"#.to_string(),
                 canonical_to_source_json: "{}".to_string(),
                 orientation_policy: "home_attacks_left_to_right".to_string(),
                 normalization_version: PROVIDER_NORMALIZATION_VERSION.to_string(),
@@ -2320,6 +2323,14 @@ mod tests {
                 .iter()
                 .any(|header| header == ABSOLUTE_TIMESTAMP_ATTRIBUTE),
             "the absolute-time attribute must not leak into an extra column"
+        );
+        let frames = duck.get_all_imported_tracking_frames(project_id).unwrap();
+        assert!(frames[0].attributes.contains_key(SOURCE_ROTATED_ATTRIBUTE));
+        assert!(
+            !headers
+                .iter()
+                .any(|header| header == SOURCE_ROTATED_ATTRIBUTE),
+            "the rotation of a period must not leak into an extra column"
         );
         let record = reader.records().next().unwrap().unwrap();
         let rows: Vec<Value> =

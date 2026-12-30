@@ -14,7 +14,10 @@ import {
   PADDING_METERS,
   PITCH_LENGTH_WITH_PADDING,
 } from '../utils/coordinates'
-import type { InterpolatedPlayer } from '@/features/sync/utils/interpolation'
+import {
+  isSourceRotated,
+  type InterpolatedPlayer,
+} from '@/features/sync/utils/interpolation'
 import { computeConvexHull, computePolygonArea } from '../utils/convexHull'
 import { isGoalkeeper } from '../utils/goalkeeper'
 import { computeVoronoi, type VoronoiInputPlayer } from '../utils/voronoi'
@@ -322,7 +325,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         }
 
         const store = useTrackingStore.getState()
-        const isFlipped = store.pitchFlipped
+        const pitchFlipped = store.pitchFlipped
         const showTrails = store.showTrails
         const showVoronoi = store.showVoronoi
         const showConvexHull = store.showConvexHull
@@ -336,7 +339,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
         if (
           overrideTime === undefined &&
           currentTime === lastRenderTimeRef.current &&
-          isFlipped === lastFlippedRef.current &&
+          pitchFlipped === lastFlippedRef.current &&
           showTrails === lastShowTrailsRef.current &&
           showVoronoi === lastShowVoronoiRef.current &&
           showConvexHull === lastShowConvexHullRef.current &&
@@ -433,6 +436,10 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
             return
           }
 
+          // Stored positions always have home attacking +x. Undo that rotation
+          // so the pitch keeps the video's ends through the change of ends.
+          const isFlipped = pitchFlipped !== isSourceRotated(frame)
+
           // 1. Update/Create Players
           const processedIds = new Set<string>()
           // Live (interpolated) projected positions, keyed by `teamId-playerId`,
@@ -512,9 +519,10 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
                 const playerMap = new Map<string, { x: number; y: number }>()
                 const f = store.getFrameAtTime(targetTime >= 0 ? targetTime : 0)
                 if (f && f.players) {
+                  const trailFlipped = pitchFlipped !== isSourceRotated(f)
                   for (const p of f.players) {
-                    const pRawX = isFlipped ? -p.x : p.x
-                    const pRawY = isFlipped ? -p.y : p.y
+                    const pRawX = trailFlipped ? -p.x : p.x
+                    const pRawY = trailFlipped ? -p.y : p.y
                     const px = (pRawX + 52.5 + PADDING_METERS) * ppm
                     const py = (-pRawY + 34 + PADDING_METERS) * ppm
                     playerMap.set(`${p.teamId}-${p.playerId}`, { x: px, y: py })
@@ -1590,7 +1598,7 @@ export const PitchCanvas = forwardRef<PitchCanvasRef, PitchCanvasProps>(
 
           // Cache parameters for next tick
           lastRenderTimeRef.current = currentTime
-          lastFlippedRef.current = isFlipped
+          lastFlippedRef.current = pitchFlipped
           lastShowTrailsRef.current = showTrails
           lastShowVoronoiRef.current = showVoronoi
           lastShowConvexHullRef.current = showConvexHull

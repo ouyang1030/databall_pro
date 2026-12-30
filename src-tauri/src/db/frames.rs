@@ -22,6 +22,10 @@ const TACTICAL_COORDINATE_SPACE: &str = "tactical_standard_105x68_v1";
 /// read it instead of re-deriving absolute time from `projects.tracking_epoch`,
 /// and keep it out of the exported attribute columns.
 pub(crate) const ABSOLUTE_TIMESTAMP_ATTRIBUTE: &str = "absolute_timestamp_ms";
+
+/// Set on a frame whose period was rotated 180° so that home attacks +x. The
+/// pitch panel undoes the rotation to match the video; exports leave it out.
+pub(crate) const SOURCE_ROTATED_ATTRIBUTE: &str = "source_rotated";
 /// What a tracking frame says about the ball.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BallStatusSample {
@@ -211,6 +215,43 @@ pub(super) fn roster_sides(
         }
     }
     Ok(sides)
+}
+
+/// Periods whose stored tracking is rotated 180° against the source.
+///
+/// Frames outside every period have no transform and are stored unrotated, and
+/// a CSV import records none at all.
+fn rotated_tracking_periods(
+    conn: &Connection,
+    project_id: &str,
+    dataset_id: &str,
+) -> AppResult<std::collections::HashSet<i32>> {
+    let mut statement = conn
+        .prepare(
+            "SELECT period_id, source_to_canonical_json
+               FROM provider_coordinate_transforms
+              WHERE project_id = ? AND dataset_id = ?
+                AND domain = 'tracking' AND period_id IS NOT NULL",
+        )
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let rows = statement
+        .query_map(duckdb::params![project_id, dataset_id], |row| {
+            Ok((row.get::<_, i32>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| AppError::Database(error.to_string()))?;
+    let mut periods = std::collections::HashSet::new();
+    for row in rows {
+        let (period_id, transform) = row.map_err(|error| AppError::Database(error.to_string()))?;
+        let transform: serde_json::Value = serde_json::from_str(&transform)
+            .map_err(|error| AppError::ParseError(error.to_string()))?;
+        if transform["x"]["scale"]
+            .as_f64()
+            .is_some_and(|scale| scale < 0.0)
+        {
+            periods.insert(period_id);
+        }
+    }
+    Ok(periods)
 }
 
 pub(super) fn project_tactical_coordinate(x: f64, y: f64, scale: (f64, f64)) -> (f64, f64) {
@@ -1039,6 +1080,7 @@ fn collect_tracking_frames(
     }
 
     // 3. Per-frame semantics for the same span.
+    let rotated_periods = rotated_tracking_periods(conn, project_id, dataset_id)?;
     let mut attr_map: HashMap<i32, HashMap<String, String>> = HashMap::new();
     let (attr_clause, attr_bounds) = span.clause("", false);
     let attr_sql = format!(
@@ -1088,6 +1130,9 @@ fn collect_tracking_frames(
         if let Some(value) = ball_possession {
             attributes.insert("team_possession".to_string(), value.clone());
             attributes.insert("ball_possession".to_string(), value);
+        }
+        if rotated_periods.contains(&period_id) {
+            attributes.insert(SOURCE_ROTATED_ATTRIBUTE.to_string(), "true".to_string());
         }
         // The provider adapters know the real wall-clock time of a frame, so
         // exports read it from here instead of reconstructing it from an epoch.

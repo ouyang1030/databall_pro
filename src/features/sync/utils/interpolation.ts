@@ -52,6 +52,31 @@ export type InterpolatedFrame = Omit<TrackingFrame, 'players'> & {
   players: InterpolatedPlayer[]
 }
 
+/**
+ * Whether the frame is stored rotated 180° against the source, which happens in
+ * the periods where the home team attacked the other way.
+ */
+export function isSourceRotated(frame: TrackingFrame): boolean {
+  return frame.source_rotated === 'true'
+}
+
+/**
+ * The frame with its positions turned the way `reference` is stored. At a
+ * period's edge neighbouring frames can be stored 180° apart, and averaging
+ * them as they are pulls every player through the centre spot.
+ */
+function alignRotation(
+  frame: TrackingFrame,
+  reference: TrackingFrame
+): TrackingFrame {
+  if (isSourceRotated(frame) === isSourceRotated(reference)) return frame
+  return {
+    ...frame,
+    players: frame.players.map(p => ({ ...p, x: -p.x, y: -p.y })),
+    ball: frame.ball && { ...frame.ball, x: -frame.ball.x, y: -frame.ball.y },
+  }
+}
+
 // Cast helper
 const castFrame = (f: TrackingFrame): InterpolatedFrame =>
   f as unknown as InterpolatedFrame
@@ -87,8 +112,8 @@ function getLinearFrame(
   if (idx === -1) return firstFrame ? castFrame(firstFrame) : null
   if (idx >= frames.length - 1) return lastFrame ? castFrame(lastFrame) : null
 
-  const frameA = frames[idx]
-  const frameB = frames[idx + 1]
+  let frameA = frames[idx]
+  let frameB = frames[idx + 1]
 
   if (!frameA || !frameB) return null
 
@@ -107,6 +132,14 @@ function getLinearFrame(
   }
 
   const alpha = (targetTime - frameA.timestamp) / totalDuration
+
+  // Frame-level categorical attributes (team_possession, ball_status,
+  // period_id, …) come from the nearest source frame. These are flattened
+  // top-level keys and must NOT be interpolated — dropping them breaks
+  // possession-based logic (marking, dead-ball fade) downstream.
+  const nearest = alpha < 0.5 ? frameA : frameB
+  frameA = alignRotation(frameA, nearest)
+  frameB = alignRotation(frameB, nearest)
 
   // Interpolate over the UNION of both frames' players, not just the ones
   // frame A and frame B agree on. Keeping only the intersection meant a single
@@ -144,11 +177,6 @@ function getLinearFrame(
     interpolatedBall = frameA.ball
   }
 
-  // Carry frame-level categorical attributes (team_possession, ball_status,
-  // period_id, …) from the nearest source frame. These are flattened top-level
-  // keys and must NOT be interpolated — dropping them breaks possession-based
-  // logic (marking, dead-ball fade) downstream.
-  const nearest = alpha < 0.5 ? frameA : frameB
   return {
     ...nearest,
     frameId: frameA.frameId,
@@ -255,7 +283,8 @@ function getSmoothedFrame(
     ballBase: BallPosition | null = null
 
   // Iterate over frames in window
-  for (const f of windowFrames) {
+  for (const windowFrame of windowFrames) {
+    const f = alignRotation(windowFrame, closestFrame)
     const dist = Math.abs(f.timestamp - targetTime)
 
     if (dist <= playerWindow) {

@@ -378,6 +378,15 @@ Canonical CSVs are exempt: they arrive already normalized by DataBallPy,
 carry no periods (`period_id = 0`) and no transform rows, and are stored as
 provided.
 
+**The pitch panel undoes it.** A frame of a rotated period carries the attribute
+`source_rotated`, and `PitchCanvas` turns those frames back, so the teams keep the
+ends they have in the video. Frames outside every period are stored unrotated, so
+nothing jumps at half-time. `getInterpolatedFrame` turns neighbouring frames the
+same way before it averages them. **Flip Pitch** turns the whole match, for a
+camera on the other side. Only the drawing changes: marking, formations and
+analyses read the stored positions, and exports leave the attribute out. A CSV
+dataset has no transform rows and is drawn as provided.
+
 Pitch frame reads join original provider team identifiers to
 `provider_teams.side` and expose stable `Home`/`Away` labels to tactical
 rendering. Physical provider rows and exported team identifiers remain

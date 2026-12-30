@@ -23,7 +23,7 @@ mod zones; // Extension impls on DuckDb for the speed zones over match time.
 
 pub use duckdb::{AiTrackedFrame, AiTrackingCheckpoint, DuckDb, DuckDbWriteLease};
 pub use frames::BallStatusSample;
-pub(crate) use frames::ABSOLUTE_TIMESTAMP_ATTRIBUTE;
+pub(crate) use frames::{ABSOLUTE_TIMESTAMP_ATTRIBUTE, SOURCE_ROTATED_ATTRIBUTE};
 pub use provider::{NewProviderDataset, ProviderDatasetRecord};
 pub(crate) use provider_qc::BALL_SPEED_MAX_MS;
 pub use sqlite::SqliteDb;

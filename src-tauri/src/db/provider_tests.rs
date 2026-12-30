@@ -4,6 +4,7 @@
 //! body of `db::provider::tests` — `super` is the provider DB module.
 
 use super::*;
+use crate::db::SOURCE_ROTATED_ATTRIBUTE;
 use crate::models::{
     BallPosition, CanonicalEventType, ProviderPlayerSample, RawProviderEvent, TeamSide,
 };
@@ -147,6 +148,38 @@ fn tracking_window_matches_the_whole_match_read_and_brackets_the_range() {
         );
         assert_eq!(frame.attributes, reference.attributes);
     }
+}
+
+/// The pitch panel undoes a period's rotation, so every frame has to say
+/// whether it was rotated. Frames between the periods never are.
+#[test]
+fn frames_of_a_rotated_period_say_so() {
+    let db = windowed_dataset(3, 100);
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            r#"
+            UPDATE provider_frame_metadata SET period_id = 1 WHERE frame_id = 0;
+            UPDATE provider_frame_metadata SET period_id = 0 WHERE frame_id = 1;
+            UPDATE provider_frame_metadata SET period_id = 2 WHERE frame_id = 2;
+            INSERT INTO provider_coordinate_transforms
+            SELECT 'project', 'dataset', 'period-' || period, 'tracking', period,
+                   'tracab', 'centimetres', 'pitch_centre', 'pitch_centre', 105, 68,
+                   '{"x":{"offset":0.0,"scale":' || scale || '}}', '{}',
+                   'home_attacks_left_to_right', 'test', '{}'
+              FROM (VALUES (1, '0.01'), (2, '-0.01')) AS periods(period, scale);
+            "#,
+        )
+        .map_err(|error| AppError::Database(error.to_string()))
+    })
+    .unwrap();
+
+    let window = db.get_tracking_window("project", 0.0, 0.2).unwrap();
+    let rotated = window
+        .frames
+        .iter()
+        .map(|frame| frame.attributes.contains_key(SOURCE_ROTATED_ATTRIBUTE))
+        .collect::<Vec<_>>();
+    assert_eq!(rotated, [false, false, true]);
 }
 
 #[test]

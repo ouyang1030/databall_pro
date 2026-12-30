@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { getInterpolatedFrame } from './interpolation'
+import { getInterpolatedFrame, isSourceRotated } from './interpolation'
 import type {
   TrackingFrame,
   PlayerPosition,
@@ -261,4 +261,35 @@ describe('smoothed ball height', () => {
 
     expect(result!.ball!.z).toBeCloseTo(5)
   })
+})
+
+describe('the change of ends', () => {
+  // The player stands still at x = 16 in the source. The second period is
+  // stored rotated, so its frames carry x = -16.
+  const frames = Array.from({ length: 26 }, (_, i) => {
+    const rotated = i >= 13
+    const sign = rotated ? -1 : 1
+    return {
+      ...createFrame(i * 0.04, sign * 16, sign * 5),
+      ...(rotated ? { source_rotated: 'true' } : {}),
+    } as TrackingFrame
+  })
+
+  it.each([true, false])(
+    'keeps a player in place across the rotated edge (smoothing: %s)',
+    smoothing => {
+      for (let time = 0.3; time <= 0.7; time += 0.01) {
+        const result = getInterpolatedFrame(frames, time, { smoothing })!
+        // What the pitch panel draws: the stored rotation undone.
+        const sign = isSourceRotated(result) ? -1 : 1
+        expect(sign * result.players[0]!.x).toBeCloseTo(16)
+        expect(sign * result.players[0]!.y).toBeCloseTo(5)
+        expect(sign * result.ball!.x).toBeCloseTo(16)
+      }
+      const before = getInterpolatedFrame(frames, 0.48, { smoothing })!
+      const after = getInterpolatedFrame(frames, 0.52, { smoothing })!
+      expect(before.players[0]!.x).toBeCloseTo(16)
+      expect(after.players[0]!.x).toBeCloseTo(-16)
+    }
+  )
 })

@@ -11,6 +11,10 @@ needs [tracking data](/DataballPro/tracking/importing/). The players that
 
 The home team is red and the away team blue, with lighter goalkeepers. The ball is yellow.
 
+The teams are on the same side as in the video, and change ends at half-time. If the camera was on
+the other side of the pitch and everything is the wrong way round, click **Flip Pitch (180°)**. Data
+from a CSV file is shown the way the file has it.
+
 ![The Pitch panel in the Grass appearance](../../../assets/pitch_panel.png)
 
 Point at the panel to see its buttons: the overlays on the left, the look of the pitch and
