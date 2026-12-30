@@ -13,9 +13,9 @@ description: 'Das Spiel abspielen, Bild für Bild ansehen, die Geschwindigkeit �
 | Zu einer Bildnummer springen       | [Suchen und filtern](/DataballPro/de/annotation/timeline/#suchen-und-filtern) benutzen |
 | Geschwindigkeit ändern             | Auf die Geschwindigkeit über dem Video klicken, 0.25x bis 2x                           |
 
-Die Bedienelemente erscheinen, wenn du auf das Video zeigst.
+Zeige auf das Video, um seine Bedienelemente zu sehen.
 
-![Das Video-Panel mit Bedienelementen und Fortschrittsbalken über dem Video; das Spielbild ist unkenntlich gemacht](../../../../assets/video_playback.png)
+![Das Video-Panel mit Bedienelementen; das Spielbild ist unkenntlich gemacht](../../../../assets/video_playback.png)
 
 Mit einem Rechtsklick auf das Video kannst du es in einer Schleife abspielen, stumm
 schalten oder als **Bild-im-Bild** zeigen. Dort stehen auch Auflösung, Dauer und Bildrate.
@@ -28,6 +28,5 @@ schalten oder als **Bild-im-Bild** zeigen. Dort stehen auch Auflösung, Dauer un
 
 Der Teil dazwischen wird als neue MP4 neben dem Original gespeichert.
 
-**Originalvideo überschreiben** ersetzt stattdessen das Original. Das geht nur bei einer
-MP4 und nur, solange das Projekt weder Annotationen noch Tracking-Daten hat, weil sie sonst
-nicht mehr zum Video passen.
+Um stattdessen das Original zu ersetzen, kreuze **Originalvideo überschreiben** an. Das geht nur
+bei einer MP4 und nur, solange das Projekt weder Annotationen noch Tracking-Daten hat.

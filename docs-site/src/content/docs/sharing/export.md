@@ -5,18 +5,18 @@ description: 'Export annotations, events and tracking data as CSV or JSON, or cu
 
 **Export** in the title bar offers **Video Export** and **Data Export**.
 
-![The Export menu in the title bar with Video Export and Data Export](../../../assets/export_menu.png)
+![The Export menu](../../../assets/export_menu.png)
 
 ## Data Export
 
 Choose what to export, then CSV or JSON, and click **Export…**.
 
-| File                           | One row per    | For                                                                              |
-| ------------------------------ | -------------- | -------------------------------------------------------------------------------- |
-| **Annotation List**            | Annotation     | Counting and comparing in a spreadsheet or statistics software                   |
-| **Frame-by-frame Annotations** | Video frame    | [Reliability Analysis](/DataballPro/analysis/tools/#reliability-analysis)        |
-| **Event Data**                 | Event          | The provider's own events, as recorded. Listed when the tracking data has events |
-| **Fused Data**                 | Tracking frame | Positions together with the annotations active at that moment                    |
+| File                           | One row per    | For                                                                       |
+| ------------------------------ | -------------- | ------------------------------------------------------------------------- |
+| **Annotation List**            | Annotation     | Counting and comparing in a spreadsheet or statistics software            |
+| **Frame-by-frame Annotations** | Video frame    | [Reliability Analysis](/DataballPro/analysis/tools/#reliability-analysis) |
+| **Event Data**                 | Event          | The provider's own events. Only if the tracking data has events           |
+| **Fused Data**                 | Tracking frame | Positions together with the annotations active at that moment             |
 
 <!-- TODO(screenshot): Data Export dialog with the choice of annotations -->
 
@@ -26,14 +26,13 @@ The Annotation List and Video Export let you choose the annotations. The other f
 always hold everything.
 
 - **All annotations**: yours and imported FIFA annotations.
-- **Timeline filter**: what
-  [the timeline's filter](/DataballPro/annotation/timeline/#find-and-filter) lets
-  through. You can change it here.
+- **Timeline filter**: those that match
+  [the timeline's filter](/DataballPro/annotation/timeline/#find-and-filter). You can change it
+  here.
 - **Playing list**: the annotations of the matrix number you are playing.
 
-Untick single annotations or a whole source to leave them out. An annotation that
-starts in the filtered time is exported whole. The one you are recording is not
-included.
+Untick annotations or a whole source to leave them out. An annotation that starts in the
+filtered time is exported whole. The one you are recording is not included.
 
 ### Columns of the Annotation List
 
@@ -67,30 +66,24 @@ Several annotations on one frame are separated by `; `, several qualifiers of on
 group by `|`.
 
 Fused Data has the same annotation columns, but its frames and times are those of the
-tracking data. It adds the UTC time if the source has one, the positions of the ball
-and the players (`Ball_X`, `{Player}_X` and so on), and whatever else the tracking data
-holds. Annotations outside the tracking data have no row there; the export tells you
-how many.
+tracking data. It adds the positions of the ball and the players (`Ball_X`, `{Player}_X` and so
+on), the UTC time if the source has one, and everything else in the tracking data. Annotations
+outside the tracking data have no row there; the export tells you how many.
 
 ## Video Export
 
 Cuts the annotations you choose out of the video and joins them into one MP4.
 
-1. Choose the annotations as [above](#choosing-the-annotations). Click one to preview
-   exactly what will be cut.
-2. Set the seconds around moments and what to do with overlaps.
-3. Click **Export…**.
-
-**Seconds around moments.** A moment, such as a FIFA throw-in, has no length, so 3
-seconds before and after it are kept. Your annotations without an end frame count as
-moments too, once you tick them.
-
-**Overlaps.** **Keep each** makes every annotation a clip of its own. **Merge** joins
-clips that overlap or touch, in the order of the video. For example, moments at 1:40
-and 1:44 give the clips 1:37–1:43 and 1:41–1:47, or one clip, 1:37–1:47.
+1. Choose the annotations as [above](#choosing-the-annotations). Click one to preview what
+   will be cut.
+2. Set how many seconds to keep around moments. A moment, such as a FIFA throw-in, has no
+   length. The default is 3 seconds before and after it. Your annotations without an end frame
+   count as moments too, once you tick them.
+3. Choose what to do with overlaps. **Keep each** makes every annotation a clip of its own.
+   **Merge** joins clips that overlap or touch, in the order of the video.
+4. Click **Export…**.
 
 If a clip cannot be cut, no file is written, and the dialog offers to leave it out.
 
-To export a single clip, see [Annotating](/DataballPro/annotation/annotating/). For
-video with your drawings, see
-[Freeze-Frame Drawing](/DataballPro/telestration/freeze-frame/).
+For a single clip, see [Annotating](/DataballPro/annotation/annotating/#make-a-video-clip). For
+a video with your drawings, see [The Effect Library](/DataballPro/telestration/effects/#export).

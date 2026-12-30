@@ -1,9 +1,9 @@
 ---
 title: 'The Workspace'
-description: 'What each part of the main window shows, and where to find the tools.'
+description: 'The parts of the main window, and where to find the tools.'
 ---
 
-![The Video Panel and the Pitch Panel side by side, with the Timeline below them; the match footage is blurred](../../../assets/workspace.png)
+![The main window; the match footage is blurred](../../../assets/workspace.png)
 
 | Area            | Shows                                                                                                              |
 | --------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -13,10 +13,10 @@ description: 'What each part of the main window shows, and where to find the too
 | **Details**     | The selected annotation, which you can [edit](/DataballPro/annotation/annotating/) there                           |
 | Status bar      | Frame, time, frame rate, speed and the number of annotations                                                       |
 
-![The left part of the Timeline, with the selected annotation in Details below](../../../assets/timeline_details.png)
+![The Timeline and, below it, Details](../../../assets/timeline_details.png)
 
-Drag the lines between the areas to resize them. The app remembers the sizes.
-`Cmd/Ctrl + 1` hides or shows the Pitch Panel, `Cmd/Ctrl + 2` Details.
+Drag the lines between the areas to resize them. `Cmd/Ctrl + 1` hides or shows the Pitch
+Panel, `Cmd/Ctrl + 2` Details.
 
 ## Where to find the tools
 

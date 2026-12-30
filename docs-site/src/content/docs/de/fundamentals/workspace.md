@@ -1,9 +1,9 @@
 ---
 title: 'Der Arbeitsbereich'
-description: 'Was die Teile des Hauptfensters zeigen und wo du die Werkzeuge findest.'
+description: 'Die Teile des Hauptfensters und wo du die Werkzeuge findest.'
 ---
 
-![Video-Panel und Pitch-Panel nebeneinander, darunter die Zeitleiste; das Spielbild ist unkenntlich gemacht](../../../../assets/workspace.png)
+![Das Hauptfenster; das Spielbild ist unkenntlich gemacht](../../../../assets/workspace.png)
 
 | Bereich         | Zeigt                                                                                                                         |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -13,10 +13,10 @@ description: 'Was die Teile des Hauptfensters zeigen und wo du die Werkzeuge fin
 | **Details**     | Die ausgewählte Annotation, die du dort [ändern](/DataballPro/de/annotation/annotating/) kannst                               |
 | Statusleiste    | Bild, Zeit, Bildrate, Geschwindigkeit und Zahl der Annotationen                                                               |
 
-![Der linke Teil der Zeitleiste, darunter die ausgewählte Annotation unter Details](../../../../assets/timeline_details.png)
+![Die Zeitleiste und darunter die Details](../../../../assets/timeline_details.png)
 
-Ziehe an den Linien zwischen den Bereichen, um ihre Größe zu ändern. Die App merkt sie
-sich. `Cmd/Strg + 1` blendet das Pitch-Panel aus oder ein, `Cmd/Strg + 2` die Details.
+Ziehe an den Linien zwischen den Bereichen, um ihre Größe zu ändern. `Cmd/Strg + 1` blendet
+das Pitch-Panel aus oder ein, `Cmd/Strg + 2` die Details.
 
 ## Wo du die Werkzeuge findest
 

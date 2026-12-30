@@ -1,21 +1,20 @@
 ---
 title: 'The Pitch Panel'
-description: 'The players and the ball on a 2D pitch, in time with the video, and what you can show with them.'
+description: 'The players and the ball on a 2D pitch, in time with the video.'
 ---
 
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
 
-The Pitch panel shows where the players and the ball are at the current moment of the video.
-It needs [tracking data](/DataballPro/tracking/importing/). The players that
+The Pitch panel shows where the players and the ball are at the current moment of the video. It
+needs [tracking data](/DataballPro/tracking/importing/). The players that
 [Telestration](/DataballPro/telestration/player-tracking/) finds in a clip do not appear here.
 
 The home team is red and the away team blue, with lighter goalkeepers. The ball is yellow.
-Shirt numbers appear if the data has them.
 
-![The Pitch panel in the Grass appearance, with numbered red and blue players and the yellow ball](../../../assets/pitch_panel.png)
+![The Pitch panel in the Grass appearance](../../../assets/pitch_panel.png)
 
-Move the mouse over the panel to see its buttons: the overlays on the left, the look of the
-pitch and **Flip Pitch (180°)** on the right, and the
+Point at the panel to see its buttons: the overlays on the left, the look of the pitch and
+**Flip Pitch (180°)** on the right, and the
 [Sync controls](/DataballPro/tracking/importing/#synchronize-with-the-video) at the bottom.
 
 ## Overlays
@@ -31,16 +30,16 @@ pitch and **Flip Pitch (180°)** on the right, and the
 
 <video controls loop muted playsinline preload="none" width="1356" height="912"
   poster="/DataballPro/videos/voronoi.webp" src="/DataballPro/videos/voronoi.mp4"
-  aria-label="Animated pitch view in which the Voronoi cells change as the players move"></video>
+  aria-label="The Voronoi diagram while the players move"></video>
 
 <video controls loop muted playsinline preload="none" width="1356" height="912"
   poster="/DataballPro/videos/convex-hull.webp" src="/DataballPro/videos/convex-hull.mp4"
-  aria-label="Animated pitch view of both teams' convex hulls with their area, length and width"></video>
+  aria-label="The convex hulls of both teams while the players move"></video>
 
 ### Formation
 
-Lines join the players of each row. Above the pitch you see the name of the formation, such as
-4-3-3, whether the team has the ball, and how certain the app is.
+Lines join the players of each row. Above the pitch you see the formation, such as 4-3-3,
+whether the team has the ball, and how certain the app is.
 
 The settings open when you turn the overlay on. Later, hold the mouse over the button.
 
@@ -61,10 +60,10 @@ and when a team stands close together.
 | A dashed ring               | Covers a space      |
 | None                        | Is free             |
 
-This is also an estimate, from the positions of the players without the goalkeepers.
+This is an estimate too, from the positions of the players without the goalkeepers.
 
-Formation and marking disappear while the ball is out of play. Who has the ball comes from the
-data. If the data does not say, the players nearest the ball decide.
+Formation and marking disappear while the ball is out of play. If the data does not say who has
+the ball, the players nearest to it decide.
 
 ## Copy and export
 
@@ -73,5 +72,5 @@ Right-click the pitch:
 - **Copy Pitch image** copies it as a picture.
 - **Quick Export Animation** saves the seconds before and after the current moment as an MP4,
   with the overlays you turned on.
-- **Animation Export Settings...** sets how many seconds, up to 15 on each side, and how many
-  frames per second.
+- **Animation Export Settings...** sets the seconds, up to 15 on each side, and the frames per
+  second.

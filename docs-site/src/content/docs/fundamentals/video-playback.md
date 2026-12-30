@@ -13,12 +13,12 @@ description: 'Play the match, step frame by frame, change the speed, and trim th
 | Go to a frame number               | Use [Find and filter](/DataballPro/annotation/timeline/#find-and-filter) |
 | Change the speed                   | Click the speed over the video, 0.25x to 2x                              |
 
-The controls appear when you point at the video.
+Point at the video to see its controls.
 
-![The Video Panel with its controls and the progress bar over the video; the match footage is blurred](../../../assets/video_playback.png)
+![The Video Panel with its controls; the match footage is blurred](../../../assets/video_playback.png)
 
-Right-click the video to loop it, mute it or show it as **Picture in Picture**, and to see
-its resolution, duration and frame rate.
+Right-click the video to loop it, mute it or show it as **Picture in Picture**. The menu also
+shows its resolution, duration and frame rate.
 
 ## Trim the video
 
@@ -26,8 +26,7 @@ its resolution, duration and frame rate.
 2. Set the **In Point** and the **Out Point**.
 3. Click **Trim & Save**.
 
-The part between the two points becomes a new MP4 next to the original.
+This saves the part between the two points as a new MP4 next to the original.
 
-**Overwrite original video** replaces the original instead. This is only possible for an
-MP4, and while the project has no annotations and no tracking data, because they would no
-longer match the video.
+To replace the original instead, tick **Overwrite original video**. This works only for an
+MP4, and only while the project has no annotations and no tracking data.

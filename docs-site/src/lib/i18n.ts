@@ -157,9 +157,9 @@ export interface SiteStrings {
 export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
   en: {
     brandName: 'DataballPro',
-    metaHomeTitle: 'DataballPro — Football Video & Performance Analysis',
+    metaHomeTitle: 'DataballPro: football video analysis',
     metaHomeDescription:
-      'Desktop software for football video annotation, synchronized 2D tracking data, player-following telestration, and performance analysis.',
+      'Desktop app for annotating football videos, showing tracking data on a 2D pitch, drawing on clips and analyzing the match.',
     nav: {
       features: 'Features',
       docs: 'Docs',
@@ -178,9 +178,9 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       ariaLabel: 'Breadcrumb',
     },
     hero: {
-      headline: 'From match video to structured tactical insight.',
+      headline: 'Annotate and analyze football matches',
       subheadline:
-        'Annotate events, synchronize 2D tracking data, draw on clips, and analyze the match in one local desktop workspace.',
+        'Tag events in the match video, follow the players on a 2D pitch, draw on clips, and measure passes and running. Your files stay on your computer.',
       primaryCta: 'Download DataballPro',
       secondaryCta: 'Documentation',
       tabs: {
@@ -202,92 +202,81 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       },
       alts: {
         workspace:
-          'DataballPro desktop workspace showing match video alongside the synchronized 2D pitch and multi-track annotation timeline',
-        voronoi:
-          'Animated 2D football pitch displaying Voronoi space-control cells updating with player movement',
-        convexHull:
-          'Animated 2D football pitch showing home and away team convex hulls with area, length, and width measurements',
-        events:
-          'Event Explorer showing pitch-wide passes, shots, dribbles, and tackles alongside the clickable event list and clip player',
-        passes:
-          'Event Explorer Passes view plotting directional pass routes with completion statistics and clip preview',
-        physical:
-          'Physical Metrics table showing total distance, speed zones, and maximum and average speed by player',
-        areas:
-          'Player Heatmap Areas view showing right-wing occupancy share and spatial intensity across the pitch',
+          'Match video and 2D pitch side by side, with the timeline below',
+        voronoi: 'The Voronoi diagram on the 2D pitch',
+        convexHull: 'The convex hulls of both teams on the 2D pitch',
+        events: 'Event Explorer with passes, shots, dribbles and tackles',
+        passes: 'The routes of passes in the Event Explorer',
+        physical: 'Distances and speeds of each player',
+        areas: 'Time a player spent on the right wing',
       },
     },
     workflow: {
-      heading: 'One seamless workflow',
+      heading: 'How it works',
       steps: [
         {
           num: '01',
           title: 'Import',
           summary:
-            'Open match video or live streams with optional tracking data.',
+            'Open a match video or record a live stream, with tracking data if you have it.',
           href: 'fundamentals/getting-started/',
         },
         {
           num: '02',
           title: 'Annotate',
-          summary: 'Code phases and events with custom buttons and shortcuts.',
+          summary: 'Mark phases and events with your own buttons and keys.',
           href: 'annotation/code-window/',
         },
         {
           num: '03',
           title: 'Visualize',
-          summary:
-            'Inspect 2D pitch overlays and player-following telestration.',
+          summary: 'Watch the players on the 2D pitch and draw on clips.',
           href: 'tracking/pitch-panel/',
         },
         {
           num: '04',
           title: 'Analyze',
-          summary: 'Compare passes, transitions, speed zones, heatmaps, and κ.',
+          summary:
+            'Count passes, transitions and distances, and check how far coders agree.',
           href: 'analysis/tools/',
         },
         {
           num: '05',
           title: 'Export',
-          summary:
-            'Export CSV, JSON, fused tracking frames, or merged MP4 clips.',
+          summary: 'Save tables as CSV or JSON, and clips as MP4.',
           href: 'sharing/export/',
         },
       ],
     },
     capabilities: {
-      heading: 'Built for football analysis.',
+      heading: 'Features',
       browseAll: 'All docs',
       spotlights: [
         {
-          title: 'Synchronized 2D tracking pitch',
+          title: '2D pitch in sync with the video',
           description:
-            'Align TRACAB, Opta, TGV, FIFA EFI, or CSV data with offset and drift controls, then inspect Voronoi, Convex Hull, formation, and marking overlays.',
-          cta: 'Pitch & tracking docs',
+            'Import TRACAB, TGV, FIFA EFI or CSV data and line it up with the video. The pitch can show Voronoi diagrams, convex hulls, formations and marking.',
+          cta: 'The Pitch Panel',
           href: 'tracking/pitch-panel/',
-          imageAlt:
-            'DataballPro 2D Pitch Panel in Grass mode showing numbered home and away players and the yellow ball',
-          syncAlt:
-            'Synchronization bar with data time readout, offset adjustment, drift rate, and crosshair alignment controls',
+          imageAlt: 'The 2D pitch with numbered players and the ball',
+          syncAlt: 'The controls that line up the data with the video',
         },
         {
-          title: 'Multi-track timeline & Code Window',
+          title: 'Code Window and timeline',
           description:
-            'Tag with custom or FIFA templates, snap clip edges to the playhead, inspect overlaps, and replay any Matrix count directly.',
-          cta: 'Timeline & coding docs',
+            'Annotate with your own buttons or the FIFA templates and correct the clips on the timeline. Click a number in the matrix to watch the clips behind it.',
+          cta: 'The Timeline',
           href: 'annotation/timeline/',
-          imageAlt:
-            'DataballPro Code Window in Edit mode with categorized phase buttons, qualifiers, team controls, and button properties',
-          detailsAlt:
-            'Multi-track annotation timeline with colored category clips, playhead indicator, and active clip selection',
+          imageAlt: 'The Code Window while its buttons are edited',
+          detailsAlt: 'The timeline with annotations in rows',
         },
       ],
       modules: [
         {
           icon: 'video',
-          title: 'Video & Live Capture',
+          title: 'Video and live recording',
           description:
-            'Frame-by-frame stepping, 0.25x–2x playback, trimming, and live recording from streams or capture devices.',
+            'Step frame by frame, play at 0.25x to 2x, trim, and record streams or capture cards.',
           cta: 'Playback',
           href: 'fundamentals/video-playback/',
         },
@@ -295,30 +284,30 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           icon: 'telestration',
           title: 'Telestration',
           description:
-            '17 tactical effects, automatic pitch calibration, player-following tags, freeze frames, and burn-in MP4 export.',
+            '17 effects, many of which can follow players, freeze frames, and export as MP4.',
           cta: 'Effects',
           href: 'telestration/effects/',
         },
         {
           icon: 'analytics',
-          title: 'Performance Analysis',
+          title: 'Analysis',
           description:
-            'Pass maps, transition Sankey charts, speed zones over the match, most demanding passages, heatmaps, and Cohen’s or Fleiss’ κ reliability.',
+            'Passes, transitions, speed zones, most demanding passages, heatmaps, and agreement between coders (κ).',
           cta: 'Analysis',
           href: 'analysis/tools/',
         },
         {
           icon: 'export',
-          title: 'Export & Sharing',
+          title: 'Export',
           description:
-            'Export filtered annotations, frame-by-frame tables, fused tracking CSV/JSON, or compiled MP4 playlists.',
+            'Annotations, events and tracking data as CSV or JSON, and the clips you choose as one MP4.',
           cta: 'Export',
           href: 'sharing/export/',
         },
       ],
     },
     getStarted: {
-      heading: 'Start analyzing your first match',
+      heading: 'Download',
       licenseNote:
         'Free for research and teaching under PolyForm Noncommercial 1.0.0.',
       allInstallers: 'Installation guide',
@@ -358,7 +347,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
             'Download the `.dmg` disk image from the latest GitHub release.',
             'Open it and drag DataballPro into Applications.',
             'If macOS says that the app is damaged, run `xattr -cr /Applications/DataballPro.app` in Terminal and open it again. The app is not signed yet.',
-            'Adjust language and theme anytime under DataballPro → Settings (`Cmd + ,`).',
+            'Change the language and the theme under DataballPro → Settings (`Cmd + ,`).',
           ],
           updateHint: 'Updates: DataballPro → Check for Updates…',
         },
@@ -368,7 +357,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           steps: [
             'Download `x64-setup.exe` for desktop installs, or `.msi` for managed devices.',
             'Run the installer and follow the prompts. If Windows shows a SmartScreen warning, click More info, then Run anyway. The installer is not signed yet.',
-            'Keep project names and folder paths short using ASCII letters, digits, `_`, and `-`.',
+            'Use short project names and folder paths with only unaccented letters, digits, `_` and `-`.',
           ],
           updateHint: 'Updates: Menu → Check for Updates…',
         },
@@ -378,7 +367,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           steps: [
             'Download the `.AppImage` file from the latest GitHub release. It needs glibc 2.38 or later, such as in Ubuntu 24.04.',
             'Make it executable (`chmod +x DataballPro*.AppImage`).',
-            'Launch directly with no system-wide installation required.',
+            'Start it. There is nothing to install.',
           ],
           updateHint: 'Updates: replace with the latest AppImage release.',
         },
@@ -411,8 +400,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
         'Distributed under PolyForm Noncommercial 1.0.0: free for academic research, teaching, and other noncommercial use. Commercial use requires a separate license.',
       licenseLinkLabel: 'PolyForm Noncommercial 1.0.0',
       nextStepHeading: 'Create your first project',
-      nextStepBody:
-        'Open a match video, configure your Code Window layout, or start a live recording.',
+      nextStepBody: 'Open a match video or record a live match.',
       nextStepCta: 'Getting Started',
     },
     footer: {
@@ -471,9 +459,9 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
 
   'zh-cn': {
     brandName: 'DataballPro',
-    metaHomeTitle: 'DataballPro — 足球视频与运动表现分析',
+    metaHomeTitle: 'DataballPro：足球视频分析',
     metaHomeDescription:
-      '面向足球分析师与科研人员的桌面软件：事件标注、2D 追踪数据同步、球员跟随战术绘图与运动表现分析。',
+      '桌面应用：给足球比赛视频做标注，在 2D 球场上看追踪数据，在片段上画图，分析比赛。',
     nav: {
       features: '功能',
       docs: '文档',
@@ -492,9 +480,9 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       ariaLabel: '页面路径',
     },
     hero: {
-      headline: '从比赛视频，到可验证的战术洞察。',
+      headline: '标注和分析足球比赛',
       subheadline:
-        '在本地桌面工作区中完成事件标注、2D 追踪同步、战术绘图与比赛分析。',
+        '给比赛视频打标注，在 2D 球场上看球员位置，在片段上画图，统计传球和跑动。文件都留在你的电脑上。',
       primaryCta: '下载 DataballPro',
       secondaryCta: '使用文档',
       tabs: {
@@ -515,89 +503,78 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
         areas: '区域',
       },
       alts: {
-        workspace:
-          'DataballPro 桌面端工作区界面，并排展示比赛视频、同步的 2D 球场面板与下方多轨道标注时间线',
-        voronoi:
-          '2D 足球场动态演示，展示随球员移动实时更新的 Voronoi 空间控制区域',
-        convexHull:
-          '2D 足球场动态演示，展示主客队凸包覆盖面积、阵型长度与宽度指标',
-        events:
-          '事件探索界面，展示全场传球、射门、盘带和抢断分布，右侧附带事件列表与片段预览',
-        passes:
-          '事件探索传球视图，展示球场传球路线箭头、成功率统计表与视频片段预览',
-        physical:
-          '体能指标表格，按球员列出总跑动距离、各速度区间距离以及最高与平均速度',
-        areas: '球员热力图区域视图，展示右路通道停留时间占比与球场空间热区分布',
+        workspace: '比赛视频和 2D 球场并排，下方是时间线',
+        voronoi: '2D 球场上的沃罗诺伊图',
+        convexHull: '2D 球场上两队的凸包',
+        events: '事件探索里的传球、射门、盘带和抢断',
+        passes: '事件探索里的传球路线',
+        physical: '每名球员的距离和速度',
+        areas: '一名球员在右路停留的时间',
       },
     },
     workflow: {
-      heading: '一套连贯的分析流程',
+      heading: '使用流程',
       steps: [
         {
           num: '01',
           title: '导入',
-          summary: '打开比赛视频或实时流，按需载入追踪数据。',
+          summary: '打开比赛视频或录制直播，有追踪数据就一起导入。',
           href: 'fundamentals/getting-started/',
         },
         {
           num: '02',
           title: '标注',
-          summary: '用自定义按钮与快捷键完成比赛事件编码。',
+          summary: '用自己的按钮和快捷键标注阶段和事件。',
           href: 'annotation/code-window/',
         },
         {
           num: '03',
-          title: '可视化',
-          summary: '查看 2D 球场叠加层并绘制跟随球员的战术图形。',
+          title: '查看',
+          summary: '在 2D 球场上看球员，在片段上画图。',
           href: 'tracking/pitch-panel/',
         },
         {
           num: '04',
           title: '分析',
-          summary: '统计传球、阶段转换、跑动区间、热图与信度 κ。',
+          summary: '统计传球、转换和跑动，检查标注是否一致。',
           href: 'analysis/tools/',
         },
         {
           num: '05',
           title: '导出',
-          summary: '输出 CSV、JSON、融合追踪帧或合并 MP4 片段。',
+          summary: '表格存成 CSV 或 JSON，片段存成 MP4。',
           href: 'sharing/export/',
         },
       ],
     },
     capabilities: {
-      heading: '专为足球分析打造。',
+      heading: '功能',
       browseAll: '全部文档',
       spotlights: [
         {
-          title: '视频同步的 2D 追踪球场',
+          title: '和视频同步的 2D 球场',
           description:
-            '通过偏移与漂移校准对齐 TRACAB、Opta、TGV、FIFA EFI 或 CSV 数据，叠加 Voronoi、凸包、阵型与盯人视图。',
-          cta: '追踪与球场文档',
+            '导入 TRACAB、TGV、FIFA EFI 或 CSV 数据，和视频对齐。球场上可以显示沃罗诺伊图、凸包、阵型和盯防。',
+          cta: 'Pitch 面板',
           href: 'tracking/pitch-panel/',
-          imageAlt:
-            'DataballPro 2D 球场草坪视图，显示带球衣号码的红蓝双方球员及黄色足球位置',
-          syncAlt:
-            '球场底部同步控件，包含数据时间、偏移量调节、漂移系数与准星对齐按钮',
+          imageAlt: '2D 球场，带号码的球员和球',
+          syncAlt: '让数据和视频对齐的控件',
         },
         {
-          title: '多轨道时间线与 Code Window',
+          title: 'Code Window 和时间线',
           description:
-            '支持自定义与 FIFA 模板、播放头吸附剪辑、重叠检测，以及从矩阵一键连续回放片段。',
-          cta: '标注与时间线文档',
+            '用自己的按钮或 FIFA 模板标注，在时间线上修改片段。点击矩阵里的数字，就能播放对应的片段。',
+          cta: '时间线',
           href: 'annotation/timeline/',
-          imageAlt:
-            'DataballPro 编辑模式下的 Code Window，展示分类阶段按钮、附加标签、球队按钮与属性面板',
-          detailsAlt:
-            '多轨道标注时间线视图，展示按类别分行的彩色片段、红色播放头与白色高亮选中项',
+          imageAlt: '正在编辑按钮的 Code Window',
+          detailsAlt: '时间线，标注按类别分行',
         },
       ],
       modules: [
         {
           icon: 'video',
-          title: '视频与实时录制',
-          description:
-            '逐帧步进、0.25x–2x 变速、片段裁切，支持直播流与采集卡边录边标。',
+          title: '视频和直播录制',
+          description: '逐帧查看，0.25x 到 2x 变速，裁剪，录制直播流或采集卡。',
           cta: '视频播放',
           href: 'fundamentals/video-playback/',
         },
@@ -605,30 +582,30 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           icon: 'telestration',
           title: '战术标注',
           description:
-            '17 种战术图形、自动球场校准、球员跟随名牌、定格画面与烧录导出。',
+            '17 种效果，不少可以跟随球员。可以定格画面，导出成 MP4。',
           cta: '效果库',
           href: 'telestration/effects/',
         },
         {
           icon: 'analytics',
-          title: '运动表现分析',
+          title: '分析',
           description:
-            '传球分布、桑基转换、随比赛时间变化的速度区间、最高强度时段、热图，以及 Cohen’s / Fleiss’ κ 信度。',
+            '传球、转换、速度区间、最高强度时段、热力图，以及标注者之间的一致性（κ）。',
           cta: '分析工具',
           href: 'analysis/tools/',
         },
         {
           icon: 'export',
-          title: '导出与分享',
+          title: '导出',
           description:
-            '导出标注清单、逐帧编码、融合追踪 CSV/JSON，或合并筛选片段为单个 MP4。',
+            '标注、事件和追踪数据存成 CSV 或 JSON，选中的片段合成一个 MP4。',
           cta: '导出数据',
           href: 'sharing/export/',
         },
       ],
     },
     getStarted: {
-      heading: '开始分析你的第一场比赛',
+      heading: '下载',
       licenseNote:
         '科研与教学等非商业用途免费（PolyForm Noncommercial 1.0.0）。',
       allInstallers: '完整安装指南',
@@ -668,7 +645,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
             '在 GitHub 最新发布页下载 `.dmg` 镜像。',
             '打开镜像并将 DataballPro 拖入「应用程序」。',
             '如果 macOS 提示应用已损坏，在「终端」运行 `xattr -cr /Applications/DataballPro.app` 后再打开。应用目前没有签名。',
-            '可在 DataballPro → Settings（`Cmd + ,`）中切换语言和主题。',
+            '可在 DataballPro → 设置（`Cmd + ,`）中切换语言和主题。',
           ],
           updateHint: '更新：DataballPro → 检查更新…',
         },
@@ -678,7 +655,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           steps: [
             '个人电脑下载 `x64-setup.exe`，集中管理设备选用 `.msi`。',
             '运行安装程序并完成向导。如果出现 SmartScreen 警告，点击「更多信息」，再点击「仍要运行」。安装包目前没有签名。',
-            '建议项目名称和路径尽量简短，仅使用英文字母、数字、`_` 和 `-`。',
+            '项目名称和路径尽量短，只用英文字母、数字、`_` 和 `-`。',
           ],
           updateHint: '更新：标题栏 菜单 → 检查更新…',
         },
@@ -688,7 +665,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           steps: [
             '在 GitHub 最新发布页下载 `.AppImage` 文件。需要 glibc 2.38 或更新，例如 Ubuntu 24.04。',
             '赋予可执行权限（`chmod +x DataballPro*.AppImage`）。',
-            '直接运行即可，无需系统级安装。',
+            '直接运行，不需要安装。',
           ],
           updateHint: '更新：下载最新版 AppImage 替换即可。',
         },
@@ -721,7 +698,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
         '采用 PolyForm Noncommercial 1.0.0：科研、教学及其他非商业用途免费；商业用途需另行获取许可。',
       licenseLinkLabel: 'PolyForm Noncommercial 1.0.0',
       nextStepHeading: '创建第一个项目',
-      nextStepBody: '导入比赛视频、配置 Code Window 布局或开始实时录制。',
+      nextStepBody: '打开比赛视频，或录制一场直播。',
       nextStepCta: '快速开始',
     },
     footer: {
@@ -769,9 +746,9 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
 
   de: {
     brandName: 'DataballPro',
-    metaHomeTitle: 'DataballPro — Fußball-Video- & Leistungsanalyse',
+    metaHomeTitle: 'DataballPro: Fußball-Videoanalyse',
     metaHomeDescription:
-      'Desktop-Software für Fußball-Videoannotation, synchronisierte 2D-Tracking-Daten, spielerfolgende Telestration und Leistungsanalyse.',
+      'Desktop-App, um Fußballvideos zu annotieren, Tracking-Daten auf einem 2D-Spielfeld zu zeigen, auf Clips zu zeichnen und das Spiel auszuwerten.',
     nav: {
       features: 'Funktionen',
       docs: 'Dokumentation',
@@ -790,9 +767,9 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       ariaLabel: 'Brotkrumen-Navigation',
     },
     hero: {
-      headline: 'Vom Spielvideo zu strukturierten taktischen Erkenntnissen.',
+      headline: 'Fußballspiele annotieren und auswerten',
       subheadline:
-        'Ereignisse annotieren, 2D-Tracking synchronisieren, auf Clips zeichnen und lokal in einem Arbeitsbereich auswerten.',
+        'Markiere Ereignisse im Spielvideo, verfolge die Spieler auf einem 2D-Spielfeld, zeichne auf Clips und miss Pässe und Laufwege. Deine Dateien bleiben auf deinem Computer.',
       primaryCta: 'DataballPro herunterladen',
       secondaryCta: 'Dokumentation',
       tabs: {
@@ -814,91 +791,84 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       },
       alts: {
         workspace:
-          'DataballPro-Arbeitsbereich mit Spielvideo, synchronisiertem 2D-Spielfeld und Mehrspur-Zeitleiste',
-        voronoi:
-          'Animiertes 2D-Fußballfeld mit Voronoi-Raumkontrollzellen in Bewegung',
-        convexHull:
-          'Animiertes 2D-Fußballfeld mit konvexen Hüllen beider Teams samt Fläche, Länge und Breite',
+          'Spielvideo und 2D-Spielfeld nebeneinander, darunter die Zeitleiste',
+        voronoi: 'Das Voronoi-Diagramm auf dem 2D-Spielfeld',
+        convexHull: 'Die konvexen Hüllen beider Teams auf dem 2D-Spielfeld',
         events:
-          'Ereignis-Explorer mit Pässen, Schüssen, Dribblings und Tacklings samt Ereignisliste und Clip-Vorschau',
-        passes:
-          'Pass-Ansicht im Ereignis-Explorer mit Passwegen, Passquote und Clip-Vorschau',
-        physical:
-          'Tabelle Physische Metriken mit Gesamtdistanz, Geschwindigkeitszonen sowie Maximal- und Durchschnittsgeschwindigkeit',
-        areas:
-          'Bereichsansicht der Spieler-Heatmap mit Aufenthaltsanteil auf dem rechten Flügel',
+          'Ereignis-Explorer mit Pässen, Schüssen, Dribblings und Tacklings',
+        passes: 'Passwege im Ereignis-Explorer',
+        physical: 'Distanzen und Geschwindigkeiten jedes Spielers',
+        areas: 'Zeit eines Spielers auf dem rechten Flügel',
       },
     },
     workflow: {
-      heading: 'Ein nahtloser Workflow',
+      heading: 'Ablauf',
       steps: [
         {
           num: '01',
           title: 'Importieren',
           summary:
-            'Spielvideos oder Live-Streams mit optionalem Tracking laden.',
+            'Öffne ein Spielvideo oder nimm einen Livestream auf, bei Bedarf mit Tracking-Daten.',
           href: 'fundamentals/getting-started/',
         },
         {
           num: '02',
           title: 'Annotieren',
-          summary: 'Phasen mit eigenen Schaltflächen und Kürzeln codieren.',
+          summary:
+            'Markiere Phasen und Ereignisse mit eigenen Schaltflächen und Tasten.',
           href: 'annotation/code-window/',
         },
         {
           num: '03',
           title: 'Visualisieren',
           summary:
-            '2D-Overlays prüfen und spielerfolgende Telestration zeichnen.',
+            'Sieh die Spieler auf dem 2D-Spielfeld und zeichne auf Clips.',
           href: 'tracking/pitch-panel/',
         },
         {
           num: '04',
           title: 'Analysieren',
-          summary: 'Pässe, Übergänge, Laufzonen, Heatmaps und κ vergleichen.',
+          summary:
+            'Zähle Pässe, Übergänge und Distanzen und prüfe, wie weit Codierer übereinstimmen.',
           href: 'analysis/tools/',
         },
         {
           num: '05',
           title: 'Exportieren',
-          summary: 'CSV, JSON, Tracking-Tabellen oder MP4-Playlists ausgeben.',
+          summary: 'Speichere Tabellen als CSV oder JSON und Clips als MP4.',
           href: 'sharing/export/',
         },
       ],
     },
     capabilities: {
-      heading: 'Für die Fußballanalyse entwickelt.',
-      browseAll: 'Alle Docs',
+      heading: 'Funktionen',
+      browseAll: 'Zur Dokumentation',
       spotlights: [
         {
-          title: 'Synchronisiertes 2D-Tracking-Spielfeld',
+          title: '2D-Spielfeld, synchron zum Video',
           description:
-            'Gleicht TRACAB, Opta, TGV, FIFA EFI oder CSV per Offset und Drift ab und blendet Voronoi, Konvexe Hüllen, Formationen und Deckung ein.',
-          cta: 'Tracking- & Spielfeld-Docs',
+            'Importiere Daten von TRACAB, TGV, FIFA EFI oder als CSV und gleiche sie mit dem Video ab. Das Spielfeld kann Voronoi-Diagramme, konvexe Hüllen, Formationen und Deckung zeigen.',
+          cta: 'Das Pitch-Panel',
           href: 'tracking/pitch-panel/',
-          imageAlt:
-            'DataballPro 2D-Spielfeld im Rasen-Design mit nummerierten roten und blauen Spielern sowie gelbem Ball',
-          syncAlt:
-            'Synchronisationsleiste mit Datenzeit, Offset-Regelung, Drift-Faktor und Fadenkreuz-Ausrichtung',
+          imageAlt: 'Das 2D-Spielfeld mit nummerierten Spielern und Ball',
+          syncAlt: 'Die Steuerung, die Daten und Video abgleicht',
         },
         {
-          title: 'Mehrspur-Zeitleiste & Code Window',
+          title: 'Code Window und Zeitleiste',
           description:
-            'Mit eigenen oder FIFA-Vorlagen codieren, Clips am Abspielkopf einrasten, Überlappungen prüfen und Matrix-Zählungen direkt abspielen.',
-          cta: 'Zeitleisten- & Coding-Docs',
+            'Annotiere mit eigenen Schaltflächen oder den FIFA-Vorlagen und korrigiere die Clips auf der Zeitleiste. Ein Klick auf eine Zahl der Matrix spielt die Clips dazu ab.',
+          cta: 'Die Zeitleiste',
           href: 'annotation/timeline/',
-          imageAlt:
-            'DataballPro Code Window im Bearbeitungsmodus mit Phasen-Schaltflächen, Zusatzmerkmalen, Teams und Eigenschaften',
-          detailsAlt:
-            'Mehrspur-Annotationszeitleiste mit farbigen Kategorien, rotem Abspielkopf und ausgewähltem Clip',
+          imageAlt: 'Das Code Window beim Bearbeiten der Schaltflächen',
+          detailsAlt: 'Die Zeitleiste mit Annotationen in Zeilen',
         },
       ],
       modules: [
         {
           icon: 'video',
-          title: 'Video & Live-Aufnahme',
+          title: 'Video und Live-Aufnahme',
           description:
-            'Bildgenaues Steppen, 0,25x–2x Tempo, Zuschnitt sowie Live-Aufnahme von Streams oder Capture-Karten.',
+            'Bild für Bild ansehen, mit 0,25x bis 2x abspielen, zuschneiden und Streams oder Capture-Karten aufnehmen.',
           cta: 'Wiedergabe',
           href: 'fundamentals/video-playback/',
         },
@@ -906,30 +876,30 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           icon: 'telestration',
           title: 'Telestration',
           description:
-            '17 Werkzeuge, automatische Feldkalibrierung, Spieler-Tags, Standbilder und Burn-in-MP4-Export.',
+            '17 Effekte, von denen viele Spielern folgen können, Standbilder und Export als MP4.',
           cta: 'Effekte',
           href: 'telestration/effects/',
         },
         {
           icon: 'analytics',
-          title: 'Leistungsanalyse',
+          title: 'Analyse',
           description:
-            'Passkarten, Sankey-Übergänge, Geschwindigkeitszonen im Spielverlauf, intensivste Abschnitte, Heatmaps sowie Cohen’s und Fleiss’ κ.',
+            'Pässe, Übergänge, Geschwindigkeitszonen, intensivste Abschnitte, Heatmaps und Übereinstimmung zwischen Codierern (κ).',
           cta: 'Analyse',
           href: 'analysis/tools/',
         },
         {
           icon: 'export',
-          title: 'Export & Teilen',
+          title: 'Export',
           description:
-            'Gefilterte Annotationen, Frame-Tabellen, kombinierte Tracking-CSVs/JSONs oder MP4-Schnitte exportieren.',
+            'Annotationen, Ereignisse und Tracking-Daten als CSV oder JSON und ausgewählte Clips als eine MP4.',
           cta: 'Export',
           href: 'sharing/export/',
         },
       ],
     },
     getStarted: {
-      heading: 'Starte deine erste Spielanalyse',
+      heading: 'Download',
       licenseNote:
         'Kostenlos für Forschung und Lehre unter PolyForm Noncommercial 1.0.0.',
       allInstallers: 'Installationsanleitung',
@@ -979,7 +949,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           steps: [
             'Lade `x64-setup.exe` für Einzelplätze oder `.msi` für verwaltete Geräte.',
             'Starte den Installer und folge den Schritten. Warnt Windows SmartScreen, klicke auf „Weitere Informationen“ und dann auf „Trotzdem ausführen“. Der Installer ist noch nicht signiert.',
-            'Verwende kurze Projektnamen und Pfade mit Buchstaben, Ziffern, `_` und `-`.',
+            'Verwende kurze Projektnamen und Pfade, nur mit Buchstaben ohne Umlaute, Ziffern, `_` und `-`.',
           ],
           updateHint: 'Updates: Menü → Nach Updates suchen…',
         },
@@ -989,7 +959,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           steps: [
             'Lade das `.AppImage` aus dem neuesten GitHub-Release herunter. Es braucht glibc 2.38 oder neuer, etwa in Ubuntu 24.04.',
             'Mache die Datei ausführbar (`chmod +x DataballPro*.AppImage`).',
-            'Direkt starten — keine systemweite Installation nötig.',
+            'Starte sie. Eine Installation ist nicht nötig.',
           ],
           updateHint: 'Updates: durch das jeweils neueste AppImage ersetzen.',
         },
@@ -1022,8 +992,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
         'Veröffentlicht unter PolyForm Noncommercial 1.0.0: kostenlos für Forschung, Lehre und weitere nichtkommerzielle Nutzung. Kommerzielle Nutzung erfordert eine separate Lizenz.',
       licenseLinkLabel: 'PolyForm Noncommercial 1.0.0',
       nextStepHeading: 'Erstes Projekt anlegen',
-      nextStepBody:
-        'Spielvideo öffnen, Code Window einrichten oder direkt live aufnehmen.',
+      nextStepBody: 'Öffne ein Spielvideo oder nimm ein Spiel live auf.',
       nextStepCta: 'Erste Schritte',
     },
     footer: {

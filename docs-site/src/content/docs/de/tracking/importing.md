@@ -5,8 +5,6 @@ description: 'Welche Dateien du brauchst, wie du sie importierst und mit dem Vid
 
 <!-- TODO(screenshot): Import dialog showing recognised provider data and its teams -->
 
-Tracking-Daten kannst du aus diesen Quellen importieren:
-
 | Quelle                                       | Dateien                                                                                       | Bilder pro Sekunde |
 | -------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------ |
 | [CSV](/DataballPro/de/reference/csv-format/) | Eine `.csv`                                                                                   | Beliebig           |
@@ -15,8 +13,8 @@ Tracking-Daten kannst du aus diesen Quellen importieren:
 | FIFA EFI                                     | Die Ereignisdatei, die Metadatendatei und die `.zip` mit dem Tracking                         | 50                 |
 
 1. Klicke im leeren Pitch-Panel auf **Trackingdaten importieren** und wähle alle Dateien des
-   Spiels zusammen aus. Oder ziehe die Dateien oder ihren Ordner auf das Panel. Behalte die
-   Dateinamen des Anbieters bei.
+   Spiels zusammen aus. Du kannst auch die Dateien oder ihren Ordner auf das Panel ziehen. Benenne
+   die Dateien nicht um.
 2. Prüfe die Teams. Bei einer CSV klicke auf die Namen, um sie einzugeben.
 3. Fragt der Dialog nach der Spielerzuordnung (**Spielerzuordnung bestätigen**), wähle aus, wer
    jeder Spieler ist, oder **Nicht zugeordnet lassen**.
@@ -25,13 +23,11 @@ Tracking-Daten kannst du aus diesen Quellen importieren:
 5. [Synchronisiere](#mit-dem-video-synchronisieren) die Daten mit dem Video.
 
 Um die Daten zu ersetzen, ziehe die neuen Dateien auf das Panel und klicke auf **Tracking
-ersetzen**. Die alten Daten bleiben, bis die neuen bereit sind. Annotationen und Zeichnungen
-ändern sich nicht.
+ersetzen**. Annotationen und Zeichnungen ändern sich nicht.
 
 ## Mit dem Video synchronisieren
 
-Das Video und die Tracking-Daten haben verschiedene Uhren. Die Sync-Steuerung erscheint unten im
-Pitch-Panel, wenn du die Maus darüber bewegst.
+Zeige auf das Pitch-Panel, um unten die Sync-Steuerung zu sehen.
 
 ![Die Sync-Steuerung mit Datenzeit, Versatz und Drift](../../../../assets/sync_controls.png)
 
@@ -43,24 +39,20 @@ Pitch-Panel, wenn du die Maus darüber bewegst.
    **Drift** und prüfe dann den Anfang erneut.
 4. Klicke auf **Synchronisierung speichern**.
 
-**Zurücksetzen** stellt den Versatz auf 0 und die Drift auf 1.
-
 ## FIFA-Zeitleisten
 
-Eine FIFA-Lieferung kann auch die Zeitleisten enthalten, in denen die FIFA das Spiel codiert
-hat: Spielphasen, Ereignisse und eine Zeile pro Spieler. Die App kann eine davon als
-Annotationen des Codierers `FIFA` importieren. Deren Zeiten ergeben sich aus der
-Synchronisierung, also mach diese zuerst:
+Die Dateien der FIFA können auch die Zeitleisten enthalten, in denen sie das Spiel codiert hat.
+Die App kann eine davon als Annotationen des Codierers `FIFA` importieren. Synchronisiere zuerst,
+denn davon hängen ihre Zeiten ab:
 
 1. Importiere die Tracking-Daten, mit **Nicht importieren** unter **FIFA-Zeitleiste →
    Annotationen**.
 2. [Synchronisiere](#mit-dem-video-synchronisieren) sie mit dem Video und speichere.
 3. Ziehe dieselben Dateien noch einmal auf das Panel. Wähle die Zeitleiste, die **Zeilen** und
-   die **Teams**, und prüfe, welches Team Heim ist. Gibt es eine volle und eine kleinere
-   Zeitleiste, ist die volle vorausgewählt.
+   die **Teams**, und prüfe, welches Team Heim ist.
 
-Änderst du die Synchronisierung später, importiere die Dateien erneut. Die Annotationen bleiben,
-wo sie sind.
+Änderst du die Synchronisierung später, importiere die Dateien erneut. Sonst behalten die
+Annotationen ihre alten Zeiten.
 
 | Zeile          | Wird zu                                                                                          |
 | -------------- | ------------------------------------------------------------------------------------------------ |
@@ -73,20 +65,18 @@ Die Labels der FIFA werden zu
 korrigieren oder zu ergänzen, nimm die
 [FIFA-Vorlagen](/DataballPro/de/annotation/code-window/#fifa-vorlagen).
 
-Ein neuer Import ersetzt die früheren FIFA-Annotationen und keine anderen. `Cmd/Strg + Z` nimmt
-ihn zurück. Der Import bricht ab, wenn weniger als 90 % der Spielerlabels zu einem Ereignis in den
-Daten passen, denn dann gehören die Dateien wahrscheinlich nicht zusammen.
+Ein neuer Import ersetzt nur die früheren FIFA-Annotationen. `Cmd/Strg + Z` macht ihn rückgängig.
+Der Import bricht ab, wenn weniger als 90 % der Spielerlabels zu einem Ereignis in den Daten
+passen. Dann stammen die Dateien wahrscheinlich nicht vom selben Spiel.
 
 ### FIFA-Ereignisse und Ereignisdaten
 
-Die Lieferung beschreibt das Spiel zweimal, und die App hält beides auseinander:
+Die Dateien der FIFA beschreiben das Spiel zweimal. Die App ordnet beides nicht einander zu, zähle
+es also getrennt: Derselbe Pass kann in beiden stehen.
 
-|                                  | FIFA-Ereignisse                                                                                                | Ereignisdaten                                                                                       |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Inhalt                           | Was die FIFA codiert hat: Phasen, Ereignisse und Spielerzeilen, mit Labels                                     | Ein Eintrag pro Aktion, etwa ein Pass, mit Spieler, Position und Ergebnis                           |
-| Wo du es siehst                  | Zeitleiste, Matrix und **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler** in der deskriptiven Statistik | Ereignis-Explorer, **Ereignisdaten** in der deskriptiven Statistik und der Export **Ereignisdaten** |
-| Kannst du es ändern?             | Ja, wie deine eigenen Annotationen                                                                             | Nein                                                                                                |
-| Nach geänderter Synchronisierung | Bleibt, wo es ist                                                                                              | Wandert mit                                                                                         |
-
-Derselbe Pass kann in beiden stehen. Die App ordnet sie einander nicht zu, zähle sie also
-getrennt.
+|                                  | FIFA-Ereignisse                                                                                                | Ereignisdaten                                                                         |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Inhalt                           | Phasen, Ereignisse und Spielerzeilen, mit Labels                                                               | Ein Eintrag pro Aktion, etwa ein Pass, mit Spieler, Position und Ergebnis             |
+| Wo du es siehst                  | Zeitleiste, Matrix und **FIFA-Phasen**, **FIFA-Ereignisse** und **FIFA-Spieler** in der deskriptiven Statistik | Ereignis-Explorer sowie **Ereignisdaten** in der deskriptiven Statistik und im Export |
+| Kannst du es ändern?             | Ja                                                                                                             | Nein                                                                                  |
+| Nach geänderter Synchronisierung | Bleibt, wo es ist                                                                                              | Wandert mit                                                                           |

@@ -10,8 +10,8 @@ Menü **Telestration**, unter Windows und Linux mit seiner Schaltfläche in der 
 
 1. Erstelle im Hauptfenster einen Clip mit
    [**Clip erstellen**](/DataballPro/de/annotation/annotating/#einen-videoclip-erstellen).
-2. Wähle ihn links im Telestration-Fenster aus. War das Fenster schon offen, klicke zuerst
-   auf **Clips neu laden**.
+2. Wähle ihn links im Telestration-Fenster aus. Fehlt er dort noch, klicke auf **Clips neu
+   laden**.
 3. Wähle rechts einen Effekt, dann klicke oder ziehe auf dem Video.
 4. Klicke auf das Häkchen über der Zeichnung, wenn sie stimmt.
 
@@ -20,15 +20,14 @@ Zeichnest du bei angehaltenem Video, bleibt die Wiedergabe später
 zeigen. Zeichnest du während der Wiedergabe, ist die Zeichnung im ganzen Clip zu sehen.
 
 Um eine Zeichnung zu verschieben, zu ändern oder zu löschen, wähle oben **Auswählen** und
-klicke sie an. Darüber änderst du mit **Eigenschaften** Farbe, Stärke oder Text und legst mit
-**Anzeigezeit** fest, wann sie erscheint und verschwindet. **Löschen** oben entfernt alle
-Zeichnungen des Clips.
+klicke sie an. **Eigenschaften** ändert Farbe, Stärke oder Text. **Anzeigezeit** legt fest, wann
+sie erscheint und verschwindet. **Löschen** oben entfernt alle Zeichnungen des Clips.
 
 ## Effekte
 
 <!-- TODO(screenshot): Effect library panel again, now with the Player tag -->
 
-![Die Effektbibliothek mit den Abschnitten Basic, Common und Tactics](../../../../assets/effect_library.png)
+![Die Effektbibliothek](../../../../assets/effect_library.png)
 
 | Effekt                  | So zeichnest du ihn                                       | Ergebnis                                                                                      |
 | ----------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -53,14 +52,15 @@ Zeichnungen des Clips.
 Die Einstellungen im rechten Bereich, etwa die Farbe, gelten für alles, was du danach
 zeichnest.
 
-- **Distanz anzeigen** beschriftet Pfeile, Zonen und die Linien zwischen Spielern, **Fläche
-  anzeigen** eine Zone. Beides braucht einen
-  [kalibrierten Clip](/DataballPro/de/telestration/player-tracking/#das-spielfeld-kalibrieren).
-- In einem kalibrierten Clip bleiben Zeichnungen auf dem Rasen, wenn sich die Kamera bewegt.
-  **Text** bleibt auf dem Bildschirm, solange du nicht in seinen **Eigenschaften** **Am
-  Spielfeld fixieren** einschaltest. Eine Lupe und ein Timer lassen sich nicht fixieren.
-- **Namensschild**, **Manndeckung** und **Spieler verschieben** brauchen einen Clip mit
-  [verfolgten Spielern](/DataballPro/de/telestration/player-tracking/#die-spieler-verfolgen).
+**Distanz anzeigen** beschriftet Pfeile, Zonen und die Linien zwischen Spielern, **Fläche
+anzeigen** eine Zone. Beides braucht einen
+[kalibrierten Clip](/DataballPro/de/telestration/player-tracking/#das-spielfeld-kalibrieren).
+**Namensschild**, **Manndeckung** und **Spieler verschieben** brauchen
+[verfolgte Spieler](/DataballPro/de/telestration/player-tracking/#die-spieler-verfolgen).
+
+In einem kalibrierten Clip bleiben Zeichnungen auf dem Rasen, wenn sich die Kamera bewegt. Bei
+**Text** gilt das nur mit **Am Spielfeld fixieren** in seinen **Eigenschaften**. Eine Lupe und ein
+Timer bleiben immer auf dem Bildschirm.
 
 ## Export
 
@@ -68,15 +68,14 @@ Wähle **Schnell**, **Ausgewogen** oder **Hoch** und klicke daneben auf **Burn-i
 exportieren**. Das Video sieht aus wie die Vorschau, in der Auflösung und Bildrate des Clips.
 **Schnell** halbiert eine Bildrate von 50 oder 60.
 
-Es zeigt auch die Linien des Spielfelds, solange **Spielfeld-Überlagerung anzeigen**
+Der Export zeigt auch die Linien des Spielfelds, solange **Spielfeld-Überlagerung anzeigen**
 eingeschaltet ist, und Rahmen um die Spieler, solange der Reiter **KI-Tracking** der
 Zeitleiste offen ist.
 
 ## Große Videos und HDR-Videos
 
-Ist ein Clip breiter als 1920 Pixel oder in HDR, wie viele Smartphones ihn aufnehmen, bereitet
-die App eine leichtere Kopie vor, damit er flüssig läuft, und zeigt oben den Fortschritt. Ab
-der nächsten Pause spielt sie die Kopie ab. Der Export verwendet das Original.
+Für einen Clip in HDR oder mit mehr als 1920 Pixeln Breite bereitet die App eine leichtere Kopie
+vor, die flüssig läuft. Der Fortschritt steht oben, und ab der nächsten Pause wird die Kopie
+abgespielt. Der Export verwendet weiter das Original.
 
-Was du aus einem HDR-Video schneidest oder exportierst, ist ein normales Video, das jeder
-Bildschirm richtig zeigt. Das Original bleibt in HDR.
+Was du aus einem HDR-Video schneidest oder exportierst, ist ein normales Video.

@@ -30,7 +30,10 @@ take their texts from `src/lib/i18n.ts`.
 - Change all three languages together.
 - Keep it short: steps for tasks, tables for lookup, no implementation detail. Explain
   each thing once and link to it from elsewhere.
-- Name buttons and dialogs exactly as the app does in that language (`locales/*.json`).
+- Name buttons and dialogs exactly as the app does in that language (`locales/*.json`):
+  bold in English and German, in 「」 without bold in Chinese.
+- Leave out what the screen already shows, reasons nobody needs, and slogans. Describe a
+  picture in a few words.
 - After renaming a heading, update the links to its anchor. The build does not check
   them.
 - Everything becomes public: invented players only, no match footage or club logos.

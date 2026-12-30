@@ -6,12 +6,9 @@ description: 'Set the theme and the language, and update the app.'
 ## Preferences
 
 Press `Cmd/Ctrl + ,` to choose the **Theme** (**System**, **Light** or **Dark**) and the
-**Language**. All windows follow, and the app remembers your choice. In Arabic, the
-interface runs from right to left.
+**Language**. On macOS, both are also in the menu bar under **DataballPro > Settings**.
 
-On macOS, both are also in the menu bar under **DataballPro > Settings**.
-
-![The macOS menu bar open at Settings, Language, listing the eight languages](../../../assets/language_menu.png)
+![The Language menu on macOS](../../../assets/language_menu.png)
 
 ## Updates
 
@@ -22,6 +19,6 @@ The app does not look for updates by itself. Choose **Check for Updates...**, th
 - **Windows:** under **Menu**, the first button in the title bar. The app closes to install
   the update.
 
-On any system, you can also install
-[the latest release](https://github.com/ouyang1030/DataballPro/releases/latest) over the old
-one.
+On Linux, replace the AppImage with
+[the latest release](https://github.com/ouyang1030/DataballPro/releases/latest). On macOS and
+Windows, you can also install it over the old one.

@@ -1,6 +1,6 @@
 ---
 title: 'Das Pitch-Panel'
-description: 'Spieler und Ball auf einem 2D-Spielfeld, synchron zum Video, und was du dazu einblenden kannst.'
+description: 'Spieler und Ball auf einem 2D-Spielfeld, synchron zum Video.'
 ---
 
 <!-- TODO(screenshot): Formation and marking overlays enabled -->
@@ -11,11 +11,10 @@ Das Pitch-Panel zeigt, wo Spieler und Ball im aktuellen Moment des Videos sind. 
 hier nicht.
 
 Das Heimteam ist rot, das Auswärtsteam blau, die Torhüter sind heller. Der Ball ist gelb.
-Rückennummern erscheinen, wenn die Daten sie enthalten.
 
-![Das Pitch-Panel in der Rasen-Ansicht mit nummerierten roten und blauen Spielern und dem gelben Ball](../../../../assets/pitch_panel.png)
+![Das Pitch-Panel in der Rasen-Ansicht](../../../../assets/pitch_panel.png)
 
-Bewege die Maus über das Panel, um seine Schaltflächen zu sehen: links die Einblendungen, rechts
+Zeige auf das Panel, um seine Schaltflächen zu sehen: links die Einblendungen, rechts
 das Aussehen des Spielfelds und **Spielfeld drehen (180°)**, unten die
 [Sync-Steuerung](/DataballPro/de/tracking/importing/#mit-dem-video-synchronisieren).
 
@@ -32,15 +31,15 @@ das Aussehen des Spielfelds und **Spielfeld drehen (180°)**, unten die
 
 <video controls loop muted playsinline preload="none" width="1356" height="912"
   poster="/DataballPro/videos/voronoi.webp" src="/DataballPro/videos/voronoi.mp4"
-  aria-label="Animierte Spielfeldansicht, in der sich die Voronoi-Zellen mit den Spielern verändern"></video>
+  aria-label="Das Voronoi-Diagramm, während sich die Spieler bewegen"></video>
 
 <video controls loop muted playsinline preload="none" width="1356" height="912"
   poster="/DataballPro/videos/convex-hull.webp" src="/DataballPro/videos/convex-hull.mp4"
-  aria-label="Animierte Spielfeldansicht mit den konvexen Hüllen beider Teams samt Fläche, Länge und Breite"></video>
+  aria-label="Die konvexen Hüllen beider Teams, während sich die Spieler bewegen"></video>
 
 ### Formation
 
-Linien verbinden die Spieler einer Reihe. Über dem Spielfeld stehen der Name der Formation, etwa
+Linien verbinden die Spieler einer Reihe. Über dem Spielfeld stehen die Formation, etwa
 4-3-3, ob das Team den Ball hat und wie sicher die App ist.
 
 Die Einstellungen öffnen sich, wenn du die Einblendung einschaltest. Später halte die Maus über
@@ -65,8 +64,8 @@ und wenn ein Team eng zusammensteht.
 
 Auch das ist eine Schätzung, aus den Positionen der Spieler ohne die Torhüter.
 
-Formation und Deckung verschwinden, solange der Ball nicht im Spiel ist. Welches Team den Ball
-hat, steht in den Daten. Fehlt es dort, entscheiden die Spieler, die dem Ball am nächsten sind.
+Formation und Deckung verschwinden, solange der Ball nicht im Spiel ist. Steht nicht in den Daten,
+welches Team den Ball hat, entscheiden die Spieler, die dem Ball am nächsten sind.
 
 ## Kopieren und exportieren
 
@@ -75,5 +74,5 @@ Klicke mit der rechten Maustaste auf das Spielfeld:
 - **Spielfeldbild kopieren** kopiert es als Bild.
 - **Animation schnell exportieren** speichert die Sekunden vor und nach dem aktuellen Moment als
   MP4, mit den eingeschalteten Einblendungen.
-- **Animationsexport einstellen...** legt fest, wie viele Sekunden, bis zu 15 auf jeder Seite, und
-  wie viele Bilder pro Sekunde.
+- **Animationsexport einstellen...** legt die Sekunden fest, bis zu 15 auf jeder Seite, und die
+  Bilder pro Sekunde.

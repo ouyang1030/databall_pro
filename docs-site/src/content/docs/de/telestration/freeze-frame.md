@@ -1,6 +1,6 @@
 ---
 title: 'Freeze-Frame-Zeichnung'
-description: 'Das Video bei einem Bild anhalten und es mit Zeichnungen erklären.'
+description: 'Das Video bei einem Bild anhalten und darauf zeichnen.'
 ---
 
 <!-- TODO(screenshot): The frozen frame with drawings on it -->
@@ -11,15 +11,13 @@ description: 'Das Video bei einem Bild anhalten und es mit Zeichnungen erklären
 3. Spiele den Clip ab. Er bleibt bei dem Bild stehen, zeigt die Zeichnungen und läuft dann
    weiter. Drücke währenddessen die `Leertaste`, um dort zu bleiben.
 
-Um das Standbild zu entfernen, lösche seine Zeichnungen.
-
-Blaue Punkte auf der Zeitleiste stehen für Zeichnungen. Klicke einen an, um zu seinem Bild zu
-springen.
+Um das Standbild zu entfernen, lösche seine Zeichnungen. Blaue Punkte auf der Zeitleiste stehen
+für Zeichnungen. Klicke einen an, um zu seinem Bild zu springen.
 
 Eine Zeichnung, die
 [einem Spieler folgt](/DataballPro/de/telestration/player-tracking/#eine-zeichnung-einem-spieler-folgen-lassen),
-bewegt sich mit dem Video und verlässt das Standbild. Ein **Timer** und ein **Namensschild**
-gehören nie dazu, und der Timer zählt es nicht mit.
+verlässt das Standbild und bewegt sich mit dem Video. Ein **Timer** und ein **Namensschild**
+gehören nie zu einem Standbild, und der Timer zählt es nicht mit.
 
 Das exportierte Video ist um seine Standbilder länger als der Clip. Sie haben keinen Ton.
 
@@ -41,18 +39,17 @@ Die Zeichnungen eines Standbilds erscheinen in der Reihenfolge, in der du sie ge
 hast, im Abstand von 0,3 Sekunden. Um das zu ändern, wähle eine Zeichnung aus und klicke auf
 die Funken, **Einblendung**:
 
-| Einstellung                      | Wirkung                                                                                                                                |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| **Stil**                         | **Aufbauen** baut die Zeichnung auf, etwa einen Pfeil vom Ende zur Spitze. **Überblenden** blendet sie ein. **Keine** zeigt sie sofort |
-| **Einblenddauer (s)**            | Wie lange das dauert                                                                                                                   |
-| **Verzögerung (s)**              | Wie lange die Zeichnung nach Beginn des Standbilds wartet                                                                              |
-| **Einblendung erneut abspielen** | Zeigt sie noch einmal, während das Video angehalten ist                                                                                |
+| Einstellung                      | Wirkung                                                                                                                                          |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Stil**                         | **Aufbauen** zeichnet sie Schritt für Schritt, etwa einen Pfeil vom Ende zur Spitze. **Überblenden** blendet sie ein. **Keine** zeigt sie sofort |
+| **Einblenddauer (s)**            | Wie lange das dauert                                                                                                                             |
+| **Verzögerung (s)**              | Wie lange die Zeichnung nach Beginn des Standbilds wartet                                                                                        |
+| **Einblendung erneut abspielen** | Zeigt sie noch einmal, während das Video angehalten ist                                                                                          |
 
-Passt die Einblendung nicht in das Standbild, läuft sie schneller. Mach das Standbild länger,
-um ihr mehr Zeit zu geben.
+Passt die Einblendung nicht in das Standbild, läuft sie schneller.
 
 ## Einen Spieler verschieben
 
-**Spieler verschieben** zeigt, wo ein Spieler hätte stehen sollen. Drücke auf einen Spieler
-und ziehe ihn an die bessere Position. Dort erscheint eine Kopie des Spielers, mit einem roten
+**Spieler verschieben** zeigt, wo ein Spieler hätte stehen sollen. Ziehe einen Spieler an die
+bessere Position. Dort erscheint eine Kopie des Spielers, mit einem roten
 Pfeil von seiner alten Position.

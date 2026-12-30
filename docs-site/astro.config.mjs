@@ -14,7 +14,7 @@ export default defineConfig({
     starlight({
       title: 'DataballPro',
       description:
-        'Desktop software and documentation for football video annotation, synchronized 2D tracking data, player-following telestration, and performance analysis.',
+        'Help for DataballPro, a desktop app for football video analysis.',
       favicon: '/favicon.png',
       customCss: [
         '@fontsource-variable/geist',
