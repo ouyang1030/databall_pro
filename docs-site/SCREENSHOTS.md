@@ -73,8 +73,11 @@ as the desktop or other apps' icons, and remove image metadata.
 
 ### `analysis/tools.md` — Analysis Tools
 
+- [ ] Speed zones view with a player's areas over the match
+- [ ] Most demanding passages table with a passage open
 - [ ] Reliability analysis result with the confusion matrix
-- [x] Sunburst, transitions, event map and heatmap (charts only, without the controls)
+- [x] Descriptive Statistics, transitions, Event Explorer with its Passes view, Physical
+      Metrics, heatmap and areas
 
 ### `sharing/export.md` — Exporting Data
 

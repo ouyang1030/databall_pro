@@ -26,8 +26,8 @@ schalten oder als **Bild-im-Bild** zeigen. Dort stehen auch Auflösung, Dauer un
 2. Setze **Startpunkt** und **Endpunkt**.
 3. Klicke auf **Zuschneiden und speichern**.
 
-Der Teil dazwischen wird als neue Datei neben dem Original gespeichert.
+Der Teil dazwischen wird als neue MP4 neben dem Original gespeichert.
 
-**Originalvideo überschreiben** ersetzt stattdessen das Original. Das geht nur, solange
-das Projekt weder Annotationen noch Tracking-Daten hat, weil sie sonst nicht mehr zum
-Video passen.
+**Originalvideo überschreiben** ersetzt stattdessen das Original. Das geht nur bei einer
+MP4 und nur, solange das Projekt weder Annotationen noch Tracking-Daten hat, weil sie sonst
+nicht mehr zum Video passen.

@@ -102,6 +102,8 @@ ergeben keine Distanz.
 
 ### Geschwindigkeitszonen im Spielverlauf
 
+<!-- TODO(screenshot): Speed zones view with a player's areas over the match -->
+
 Klicke unter **Geschwindigkeitszonen** auf den Balken oder Namen eines Spielers. Jeder Punkt im
 Diagramm darunter steht für fünf Minuten am Stück, alle 10 Sekunden einer, und die Zonen sind
 von langsam nach schnell gestapelt. Zeige darauf, um die fünf Minuten abzulesen. Ein weiterer
@@ -120,6 +122,8 @@ Klick auf den Balken schließt es.
 - Nicht für Annotationen, da durchgehende Zeit nötig ist.
 
 ### Intensivste Abschnitte
+
+<!-- TODO(screenshot): Most demanding passages table with a passage open -->
 
 Die größte Distanz und die größte Distanz über 20 km/h, die ein Spieler in beliebigen 1, 3, 5
 und 10 Minuten am Stück zurücklegte, in Metern pro Minute. Ein Abschnitt kann jederzeit

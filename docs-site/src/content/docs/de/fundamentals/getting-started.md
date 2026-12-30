@@ -45,6 +45,10 @@ Du kannst schon während der Aufnahme annotieren. Springe zurück, um etwas noch
 sehen, und klicke auf **LIVE**, um zum aktuellen Moment zurückzukehren. Die Aufnahme ist
 eine MP4 im Projektordner und endet, wenn du das Projekt oder die App schließt.
 
+Bricht die Verbindung ab, versucht die App dreimal, sie wiederherzustellen, und nimmt dann
+weiter auf. Die Zeit dazwischen fehlt. Kommt die Verbindung nicht zurück, klicke auf
+**Aufnahme stoppen**, um die Datei abzuschließen.
+
 Für YouTube brauchst du zusätzlich [yt-dlp](https://github.com/yt-dlp/yt-dlp) auf deinem
 Computer.
 
@@ -68,5 +72,5 @@ Version der App laufen.
 Die App findet ein Video von selbst, wenn es beim Auswählen im Projektordner lag.
 
 Das bleibt zurück: die Liste der letzten Projekte, der Filter der Zeitleiste, die
-Reihenfolge, die du den Clips im Telestration-Fenster gegeben hast, und Zeichnungen auf
-Clips von außerhalb des Projekts.
+Reihenfolge, die du den Clips im Telestration-Fenster gegeben hast, sowie Zeichnungen,
+Kalibrierungen und verfolgte Spieler auf Clips von außerhalb des Projekts.

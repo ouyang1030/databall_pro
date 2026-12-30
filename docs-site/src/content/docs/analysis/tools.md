@@ -99,6 +99,8 @@ distance.
 
 ### Speed zones over the match
 
+<!-- TODO(screenshot): Speed zones view with a player's areas over the match -->
+
 Click a player's bar or name under **Speed zones**. Every point of the chart below is
 five minutes in a row, one every 10 seconds, and the zones are stacked from slow to
 fast. Point at it to read the five minutes. Click the bar again to close it.
@@ -115,6 +117,8 @@ fast. Point at it to read the five minutes. Click the bar again to close it.
 - Not for annotations, since it needs continuous time.
 
 ### Most demanding passages
+
+<!-- TODO(screenshot): Most demanding passages table with a passage open -->
 
 The most distance, and the most distance above 20 km/h, that a player covered in any
 1, 3, 5 and 10 minutes in a row, in metres per minute. A passage can start at any

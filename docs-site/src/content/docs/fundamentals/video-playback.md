@@ -26,8 +26,8 @@ its resolution, duration and frame rate.
 2. Set the **In Point** and the **Out Point**.
 3. Click **Trim & Save**.
 
-The part between the two points becomes a new file next to the original.
+The part between the two points becomes a new MP4 next to the original.
 
-**Overwrite original video** replaces the original instead. This is only possible while
-the project has no annotations and no tracking data, because they would no longer match
-the video.
+**Overwrite original video** replaces the original instead. This is only possible for an
+MP4, and while the project has no annotations and no tracking data, because they would no
+longer match the video.

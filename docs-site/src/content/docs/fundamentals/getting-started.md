@@ -44,6 +44,10 @@ You can annotate while it records. Go back to see something again, and click **L
 return to the current moment. The recording is an MP4 in the project folder and ends when
 you close the project or the app.
 
+If the connection drops, the app tries three times to get it back and goes on recording. The
+time in between is missing. If the connection stays lost, click **Stop recording** to finish
+the file.
+
 YouTube streams also need [yt-dlp](https://github.com/yt-dlp/yt-dlp) on your computer.
 
 ## Open a project
@@ -66,4 +70,5 @@ of the app.
 The app finds a video by itself if it was inside the project folder when you chose it.
 
 These stay behind: the list of recent projects, the timeline's filter, the order you gave
-the clips in the Telestration window, and drawings on clips from outside the project.
+the clips in the Telestration window, and drawings, calibrations and tracked players on
+clips from outside the project.

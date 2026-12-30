@@ -22,6 +22,9 @@ siehst du, ob sie passen. Um ein Bild zu korrigieren, halte dort an und ziehe di
 wähle neue unter **Spielfeldpunkte**. **Kamera-Keyframes** listet deine Korrekturen auf und die
 Bilder, die du prüfen solltest.
 
+Kalibrierungen und verfolgte Spieler aus Versionen vor 0.9 werden nicht mehr geladen. Kalibriere
+diese Clips neu; deine Zeichnungen sind noch da.
+
 ## Die Spieler verfolgen
 
 Das Tracking beginnt von selbst, sobald die Kalibrierung zu mindestens 90 % sicher ist.

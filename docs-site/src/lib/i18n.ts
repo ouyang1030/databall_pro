@@ -303,7 +303,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           icon: 'analytics',
           title: 'Performance Analysis',
           description:
-            'Pass maps, transition Sankey charts, physical metrics, heatmaps, and Cohen’s or Fleiss’ κ reliability.',
+            'Pass maps, transition Sankey charts, speed zones over the match, most demanding passages, heatmaps, and Cohen’s or Fleiss’ κ reliability.',
           cta: 'Analysis',
           href: 'analysis/tools/',
         },
@@ -352,11 +352,12 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       platformsHeading: 'Platforms',
       platforms: [
         {
-          os: 'macOS (Apple silicon)',
+          os: 'macOS 13+ (Apple silicon)',
           files: ['.dmg'],
           steps: [
             'Download the `.dmg` disk image from the latest GitHub release.',
             'Open it and drag DataballPro into Applications.',
+            'If macOS says that the app is damaged, run `xattr -cr /Applications/DataballPro.app` in Terminal and open it again. The app is not signed yet.',
             'Adjust language and theme anytime under DataballPro → Settings (`Cmd + ,`).',
           ],
           updateHint: 'Updates: DataballPro → Check for Updates…',
@@ -366,7 +367,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           files: ['x64-setup.exe', '.msi'],
           steps: [
             'Download `x64-setup.exe` for desktop installs, or `.msi` for managed devices.',
-            'Run the installer and follow the prompts.',
+            'Run the installer and follow the prompts. If Windows shows a SmartScreen warning, click More info, then Run anyway. The installer is not signed yet.',
             'Keep project names and folder paths short using ASCII letters, digits, `_`, and `-`.',
           ],
           updateHint: 'Updates: Menu → Check for Updates…',
@@ -375,7 +376,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           os: 'Linux (x86_64)',
           files: ['.AppImage'],
           steps: [
-            'Download the `.AppImage` file from the latest GitHub release.',
+            'Download the `.AppImage` file from the latest GitHub release. It needs glibc 2.38 or later, such as in Ubuntu 24.04.',
             'Make it executable (`chmod +x DataballPro*.AppImage`).',
             'Launch directly with no system-wide installation required.',
           ],
@@ -612,7 +613,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           icon: 'analytics',
           title: '运动表现分析',
           description:
-            '传球分布、桑基转换、跑动速度区间、热图，以及 Cohen’s / Fleiss’ κ 信度。',
+            '传球分布、桑基转换、随比赛时间变化的速度区间、最高强度时段、热图，以及 Cohen’s / Fleiss’ κ 信度。',
           cta: '分析工具',
           href: 'analysis/tools/',
         },
@@ -661,11 +662,12 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       platformsHeading: '选择系统',
       platforms: [
         {
-          os: 'macOS（Apple 芯片）',
+          os: 'macOS 13 或更新（Apple 芯片）',
           files: ['.dmg'],
           steps: [
             '在 GitHub 最新发布页下载 `.dmg` 镜像。',
             '打开镜像并将 DataballPro 拖入「应用程序」。',
+            '如果 macOS 提示应用已损坏，在「终端」运行 `xattr -cr /Applications/DataballPro.app` 后再打开。应用目前没有签名。',
             '可在 DataballPro → Settings（`Cmd + ,`）中切换语言和主题。',
           ],
           updateHint: '更新：DataballPro → 检查更新…',
@@ -675,7 +677,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           files: ['x64-setup.exe', '.msi'],
           steps: [
             '个人电脑下载 `x64-setup.exe`，集中管理设备选用 `.msi`。',
-            '运行安装程序并完成向导。',
+            '运行安装程序并完成向导。如果出现 SmartScreen 警告，点击「更多信息」，再点击「仍要运行」。安装包目前没有签名。',
             '建议项目名称和路径尽量简短，仅使用英文字母、数字、`_` 和 `-`。',
           ],
           updateHint: '更新：标题栏 菜单 → 检查更新…',
@@ -684,7 +686,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           os: 'Linux (x86_64)',
           files: ['.AppImage'],
           steps: [
-            '在 GitHub 最新发布页下载 `.AppImage` 文件。',
+            '在 GitHub 最新发布页下载 `.AppImage` 文件。需要 glibc 2.38 或更新，例如 Ubuntu 24.04。',
             '赋予可执行权限（`chmod +x DataballPro*.AppImage`）。',
             '直接运行即可，无需系统级安装。',
           ],
@@ -912,7 +914,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           icon: 'analytics',
           title: 'Leistungsanalyse',
           description:
-            'Passkarten, Sankey-Übergänge, Laufmetriken, Heatmaps sowie Cohen’s und Fleiss’ κ.',
+            'Passkarten, Sankey-Übergänge, Geschwindigkeitszonen im Spielverlauf, intensivste Abschnitte, Heatmaps sowie Cohen’s und Fleiss’ κ.',
           cta: 'Analyse',
           href: 'analysis/tools/',
         },
@@ -961,11 +963,12 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
       platformsHeading: 'Plattformen',
       platforms: [
         {
-          os: 'macOS (Apple Silicon)',
+          os: 'macOS ab 13 (Apple Silicon)',
           files: ['.dmg'],
           steps: [
             'Lade das `.dmg`-Image aus dem neuesten GitHub-Release herunter.',
             'Öffne das Image und ziehe DataballPro in „Programme“.',
+            'Meldet macOS, die App sei beschädigt, führe im Terminal `xattr -cr /Applications/DataballPro.app` aus und öffne sie erneut. Die App ist noch nicht signiert.',
             'Sprache und Design lassen sich unter DataballPro → Einstellungen (`Cmd + ,`) ändern.',
           ],
           updateHint: 'Updates: DataballPro → Nach Updates suchen…',
@@ -975,7 +978,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           files: ['x64-setup.exe', '.msi'],
           steps: [
             'Lade `x64-setup.exe` für Einzelplätze oder `.msi` für verwaltete Geräte.',
-            'Starte den Installer und folge den Schritten.',
+            'Starte den Installer und folge den Schritten. Warnt Windows SmartScreen, klicke auf „Weitere Informationen“ und dann auf „Trotzdem ausführen“. Der Installer ist noch nicht signiert.',
             'Verwende kurze Projektnamen und Pfade mit Buchstaben, Ziffern, `_` und `-`.',
           ],
           updateHint: 'Updates: Menü → Nach Updates suchen…',
@@ -984,7 +987,7 @@ export const SITE_STRINGS: Record<SiteLocale, SiteStrings> = {
           os: 'Linux (x86_64)',
           files: ['.AppImage'],
           steps: [
-            'Lade das `.AppImage` aus dem neuesten GitHub-Release herunter.',
+            'Lade das `.AppImage` aus dem neuesten GitHub-Release herunter. Es braucht glibc 2.38 oder neuer, etwa in Ubuntu 24.04.',
             'Mache die Datei ausführbar (`chmod +x DataballPro*.AppImage`).',
             'Direkt starten — keine systemweite Installation nötig.',
           ],

@@ -21,6 +21,9 @@ whether they fit. To correct a frame, pause on it and drag the
 points, or choose new ones under **Pitch points**.
 **Camera keyframes** lists your corrections and the frames you should check.
 
+Calibrations and tracked players from before version 0.9 no longer load. Calibrate those clips
+again; your drawings are still there.
+
 ## Track the players
 
 Tracking starts by itself when the calibration is at least 90 % certain. Below that, improve

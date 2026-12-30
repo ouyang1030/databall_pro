@@ -1,4 +1,4 @@
-# Databallpro Help Center
+# DataballPro Help Center
 
 Source of the public [Help Center](https://ouyang1030.github.io/DataballPro/), built
 with [Astro Starlight](https://starlight.astro.build).
@@ -24,7 +24,8 @@ Run them in `docs-site/` with Node 24. The folder has its own `package.json`. Of
 Pages are in `src/content/docs/`: English at the root, translations in `zh-cn/` and
 `de/`. The guides (`fundamentals/` to `sharing/`) are short task pages, `reference/`
 holds what people look up. The sidebar follows the folders, so a new page only needs a
-`title` and a `description`.
+`title` and a `description`. The home page, the download page, the header and the footer
+take their texts from `src/lib/i18n.ts`.
 
 - Change all three languages together.
 - Keep it short: steps for tasks, tables for lookup, no implementation detail. Explain
@@ -40,6 +41,7 @@ holds what people look up. The sidebar follows the folders, so a new page only n
 ## Adding a language
 
 1. Mirror the English tree in `src/content/docs/<lang>/`.
-2. Add the locale and the sidebar labels in `astro.config.mjs`.
+2. Add the locale and the sidebar labels in `astro.config.mjs`, and the texts in
+   `src/lib/i18n.ts`.
 3. Add it to `HELP_CENTER_LOCALES` in `src/lib/help-urls.ts`, so that **Help →
    Documentation** opens it.
