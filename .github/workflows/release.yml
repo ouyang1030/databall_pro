@@ -422,8 +422,10 @@ jobs:
             "$RUNNER_TEMP/ffmpeg-sources/build-ffmpeg-release.sh"
           cp scripts/ffmpeg-static-pkg-config.sh \
             "$RUNNER_TEMP/ffmpeg-sources/ffmpeg-static-pkg-config.sh"
+          # One archive keeps the list of downloads on the release page short.
+          tar -czf "$RUNNER_TEMP/ffmpeg-sources.tar.gz" -C "$RUNNER_TEMP" ffmpeg-sources
           gh release upload "$RELEASE_TAG" \
-            "$RUNNER_TEMP"/ffmpeg-sources/* \
+            "$RUNNER_TEMP/ffmpeg-sources.tar.gz" \
             --repo ouyang1030/DataballPro \
             --clobber
           gh release edit "$RELEASE_TAG" \

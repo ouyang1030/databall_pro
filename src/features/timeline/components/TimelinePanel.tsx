@@ -234,8 +234,7 @@ export function TimelinePanel() {
   }
 
   const [clipPreviewOpen, setClipPreviewOpen] = useState(false)
-  const [selectedClipAnnotation, setSelectedClipAnnotation] =
-    useState<Annotation | null>(null)
+  const [clipPreviewId, setClipPreviewId] = useState<string | null>(null)
 
   // Refs for sync scrolling
   const sidebarRef = useRef<HTMLDivElement>(null)
@@ -448,7 +447,7 @@ export function TimelinePanel() {
 
   const handleClipDoubleClick = (annotation: Annotation) => {
     if (useAnnotationRetagStore.getState().session) return
-    setSelectedClipAnnotation(annotation)
+    setClipPreviewId(annotation.id)
     setClipPreviewOpen(true)
   }
 
@@ -687,7 +686,7 @@ export function TimelinePanel() {
       <ClipPreviewDialog
         open={clipPreviewOpen}
         onOpenChange={setClipPreviewOpen}
-        annotation={selectedClipAnnotation}
+        annotation={annotations.find(a => a.id === clipPreviewId) ?? null}
       />
     </div>
   )

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
+import { commands } from '@/lib/bindings'
 import { TimelinePanel } from './TimelinePanel'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useAnnotationStore } from '@/shared/stores/annotationStore'
@@ -89,6 +91,78 @@ describe('TimelinePanel', () => {
     unmount()
     useAnnotationStore.setState({ updateAnnotation: originalUpdate })
     useProjectStore.setState({ currentProject: null })
+  })
+
+  describe('giving a point tag an end frame in the preview', () => {
+    const point = {
+      id: '1',
+      projectId: 'p1',
+      startFrame: 30,
+      endFrame: null,
+      label: 'Press',
+      category: 'Phase A',
+      subcategory: null,
+      qualifiers: [],
+    } as any
+
+    const editEnd = async (container: HTMLElement) => {
+      const user = userEvent.setup()
+      await user.dblClick(container.querySelector('[data-annotation-id="1"]')!)
+      await user.click(await screen.findByRole('button', { name: 'Edit' }))
+      fireEvent.change(screen.getByLabelText('End Frame'), {
+        target: { value: '150' },
+      })
+      await user.click(screen.getByRole('button', { name: 'Save Frames' }))
+    }
+
+    beforeEach(() => {
+      usePlaybackStore.setState({ totalFrames: 3000 })
+      useProjectStore.setState({
+        currentProject: { id: 'p1', projectDir: '/tmp/project' } as any,
+      })
+      useAnnotationStore.setState({ annotations: [point] })
+      useCodeWindowStore.setState({
+        pendingButtonId: 'press',
+        pendingAnnotationId: '1',
+      })
+    })
+
+    it('shows the range in the preview and the row, and ends the recording', async () => {
+      vi.spyOn(commands, 'updateAnnotation').mockResolvedValue({
+        status: 'ok',
+        data: { ...point, endFrame: 150 },
+      })
+      const { container } = render(<TimelinePanel />)
+      await editEnd(container)
+
+      const dialog = await screen.findByRole('dialog')
+      await waitFor(() => expect(dialog).toHaveTextContent('End Frame:150'))
+      expect(dialog).toHaveTextContent('Duration:4.00s')
+      // 4 s at 20 px/s.
+      expect(
+        container.querySelector<HTMLElement>('[data-annotation-id="1"]')!.style
+          .width
+      ).toBe('80px')
+      const code = useCodeWindowStore.getState()
+      expect(code.pendingAnnotationId).toBeNull()
+      expect(code.lastRecordedAnnotationId).toBe('1')
+    })
+
+    it('says so and keeps the editor open when saving fails', async () => {
+      vi.spyOn(commands, 'updateAnnotation').mockResolvedValue({
+        status: 'error',
+        error: { type: 'Database', message: 'locked' } as any,
+      })
+      const failed = vi.spyOn(toast, 'error')
+      const done = vi.spyOn(toast, 'success')
+      const { container } = render(<TimelinePanel />)
+      await editEnd(container)
+
+      await waitFor(() => expect(failed).toHaveBeenCalled())
+      expect(done).not.toHaveBeenCalled()
+      expect(screen.getByLabelText('End Frame')).toHaveValue(150)
+      expect(useCodeWindowStore.getState().pendingAnnotationId).toBe('1')
+    })
   })
 
   it('adjusts zoom level', () => {

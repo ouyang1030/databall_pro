@@ -12,6 +12,11 @@ hier nicht.
 
 Das Heimteam ist rot, das Auswärtsteam blau, die Torhüter sind heller. Der Ball ist gelb.
 
+Die Teams stehen auf derselben Seite wie im Video und wechseln zur Halbzeit die Seiten. Stand die
+Kamera auf der anderen Seite des Spielfelds und ist alles seitenverkehrt, klicke auf
+**Spielfeld drehen (180°)**. Daten aus einer CSV-Datei werden so gezeigt, wie sie in der Datei
+stehen.
+
 ![Das Pitch-Panel in der Rasen-Ansicht](../../../../assets/pitch_panel.png)
 
 Zeige auf das Panel, um seine Schaltflächen zu sehen: links die Einblendungen, rechts

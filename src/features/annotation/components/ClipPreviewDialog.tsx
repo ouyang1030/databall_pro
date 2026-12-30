@@ -17,6 +17,7 @@ import { Label } from '@/components/ui/label'
 import { Play, Pause, Pencil, RefreshCw, X, Loader2 } from 'lucide-react'
 import { convertFileSrc } from '@tauri-apps/api/core'
 import { toast } from 'sonner'
+import i18n from '@/i18n/config'
 import { logger } from '@/lib/logger'
 import type { Annotation } from '@/lib/bindings'
 import { useProjectStore } from '@/shared/stores/projectStore'
@@ -67,13 +68,15 @@ export function ClipPreviewDialog({
     onOpenChange(newOpen)
   }
 
-  // Sync edit state when annotation changes
+  // Sync edit state when the saved range changes. A reload brings a new object
+  // with the same range, which must not undo what is being typed.
+  const annotationId = annotation?.id
+  const savedStart = annotation?.startFrame ?? 0
+  const savedEnd = annotation?.endFrame ?? savedStart
   useEffect(() => {
-    if (annotation) {
-      setEditStartFrame(annotation.startFrame)
-      setEditEndFrame(annotation.endFrame ?? annotation.startFrame)
-    }
-  }, [annotation])
+    setEditStartFrame(savedStart)
+    setEditEndFrame(savedEnd)
+  }, [annotationId, savedStart, savedEnd])
 
   const togglePlayPause = () => {
     if (!videoRef.current) return
@@ -105,7 +108,7 @@ export function ClipPreviewDialog({
 
     setIsRegenerating(true)
     try {
-      await updateAnnotation(
+      const saved = await updateAnnotation(
         currentProject.projectDir,
         {
           id: annotation.id,
@@ -117,6 +120,10 @@ export function ClipPreviewDialog({
         },
         true
       )
+      if (!saved) {
+        toast.error(i18n.t('timeline.resize.saveFailed'))
+        return
+      }
 
       // Only regenerate clip if one already exists
       if (annotation.clipPath) {

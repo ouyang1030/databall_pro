@@ -247,18 +247,24 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
             }))
             logger.info('Annotation updated', { id: updated.id })
 
+            // An end frame ends the recording, wherever it was set.
+            const code = useCodeWindowStore.getState()
+            const endedButton =
+              prevAnnotation.endFrame === null &&
+              updated.endFrame !== null &&
+              code.pendingAnnotationId === updated.id
+                ? code.pendingButtonId
+                : null
+            if (endedButton) {
+              code.clearPending()
+              code.setLastRecorded(updated.id)
+            }
+
             if (!skipUndo) {
               const { pushCommand } = await import('./undoStore').then(m =>
                 m.useUndoStore.getState()
               )
               if (!isCurrent()) return null
-              const code = useCodeWindowStore.getState()
-              const endedButton =
-                prevAnnotation.endFrame === null &&
-                updated.endFrame !== null &&
-                code.pendingAnnotationId === updated.id
-                  ? code.pendingButtonId
-                  : null
               pushCommand({
                 id: `update-${updated.id}-${Date.now()}`,
                 description: `Update ${updated.label}`,
@@ -269,12 +275,6 @@ export const useAnnotationStore = create<AnnotationState & AnnotationActions>()(
                     true
                   )
                   if (!updated) throw new Error('Annotation update failed')
-                  if (endedButton) {
-                    const current = useCodeWindowStore.getState()
-                    if (current.pendingAnnotationId === updated.id)
-                      current.clearPending()
-                    current.setLastRecorded(updated.id)
-                  }
                 },
                 undo: async () => {
                   const result = await commands.restoreAnnotation(

@@ -6,7 +6,7 @@ import { useAnnotationStore } from '@/shared/stores/annotationStore'
 import { useProjectStore } from '@/shared/stores/projectStore'
 import { usePlaybackStore } from '@/shared/stores/playbackStore'
 import { useUIStore } from '@/shared/stores/uiStore'
-import type { Annotation } from '@/lib/bindings'
+import { commands, type Annotation } from '@/lib/bindings'
 import { toast } from 'sonner'
 import { triggerCodeButton } from '@/features/codewindow/utils/triggerCodeButton'
 
@@ -34,34 +34,34 @@ const makeButton = (
   zIndex: 0,
 })
 
+const { addAnnotation, updateAnnotation } = useAnnotationStore.getState()
+
 describe('useAnnotationShortcuts', () => {
-  // The store as the backend leaves it: a created row keeps the id it was
-  // given, a closed row gets its end frame.
+  // The real store over a backend that keeps the id a created row was given
+  // and sets the end frame of a closed one.
   const persist = () => {
-    const add = vi.fn(async (_path: string, input: any) => {
-      const created = { ...input } as Annotation
-      useAnnotationStore.setState(state => ({
-        annotations: [...state.annotations, created],
-      }))
-      return created
-    })
-    const update = vi.fn(async (_path: string, input: any) => {
-      const closed = {
-        ...useAnnotationStore
-          .getState()
-          .annotations.find(a => a.id === input.id),
-        endFrame: input.endFrame,
-      } as Annotation
-      useAnnotationStore.setState(state => ({
-        annotations: state.annotations.map(a =>
-          a.id === closed.id ? closed : a
-        ),
-      }))
-      return closed
-    })
+    vi.spyOn(commands, 'createAnnotation').mockImplementation(
+      async (_path, input) => ({
+        status: 'ok',
+        data: { ...input } as Annotation,
+      })
+    )
+    vi.spyOn(commands, 'updateAnnotation').mockImplementation(
+      async (_path, input) => ({
+        status: 'ok',
+        data: {
+          ...useAnnotationStore
+            .getState()
+            .annotations.find(a => a.id === input.id),
+          endFrame: input.endFrame,
+        } as Annotation,
+      })
+    )
+    const add = vi.fn(addAnnotation)
+    const update = vi.fn(updateAnnotation)
     useAnnotationStore.setState({
-      addAnnotation: add as any,
-      updateAnnotation: update as any,
+      addAnnotation: add,
+      updateAnnotation: update,
     })
     return { add, update }
   }

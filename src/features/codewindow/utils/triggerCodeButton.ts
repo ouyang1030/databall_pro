@@ -99,8 +99,6 @@ export function triggerCodeButton(buttonId: string): Promise<RecordingOutcome> {
         )
         if (!inProject()) return null
         if (!closed) throw new Error('Pending annotation could not be closed')
-        pending.clearPending()
-        pending.setLastRecorded(closed.id)
         emitAnnotationChanged({
           projectDir: project.projectDir,
           projectId: project.id,

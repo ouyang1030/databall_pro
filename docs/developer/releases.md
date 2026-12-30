@@ -31,8 +31,7 @@ The tag starts `release.yml`:
    with it.
 2. Build the installers, and sign them if the certificates are there.
 3. Put everything into a draft in the public repository.
-4. Attach the sources of FFmpeg and of everything built into it, the notices, the release
-   policy and the build scripts, and publish the draft. This happens only if every system
+4. Attach `ffmpeg-sources.tar.gz` and publish the draft. This happens only if every system
    succeeded.
 
 Installed apps then find the update when the user chooses **Check for Updates...**. The app
@@ -45,6 +44,11 @@ never looks by itself.
 | `.msi`                               | Windows, for managed computers |
 | `.AppImage`                          | Linux                          |
 | `latest.json`, `.sig`, `.app.tar.gz` | The updater                    |
+| `ffmpeg-sources.tar.gz`              | The GPL, see below             |
+
+The GPL asks for the sources of the FFmpeg in the installers. The archive holds them and those
+of everything built into it, with the signature, the notices, the release policy and the build
+scripts. GitHub adds the two "Source code" files by itself; they hold no code of the app.
 
 If a run fails, nothing is published. Fix the cause, move the tag to the new commit and push it
 with `--force`. Once the release is published, leave its commit and tag alone: later changes are
